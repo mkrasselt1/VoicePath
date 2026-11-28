@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Ansagen{% endblock %}
+{% block content %}
+<h1>Ansagen</h1>
+<p class="muted">Drei Wege zur Ansage: Datei hochladen (MP3, WAV, M4A, OGG …), direkt im Browser aufnehmen oder einen Text von der KI-Sprachausgabe sprechen lassen. Der Browser wandelt alles in Telefonqualität um (8&nbsp;kHz, mono). Der Server nimmt nur dieses eine, streng geprüfte Format an.</p>
+{% for p in prompts %}
+<section class="card" data-prompt="{{ p.slug }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="row between">
+    <h2>{{ p.label }}</h2>
+    <code class="muted">{{ p.slug }}</code>
+  </div>
+  {% if exists[p.slug] %}
+    <audio controls preload="none" src="/prompts/{{ p.slug }}.wav"></audio>
+  {% else %}
+    <p class="flash warn">Noch keine Audiodatei. {% if p.slug == 'agent-bestaetigen' %}Bis dahin hören Agenten am Handy nur einen Piepton und müssen trotzdem 1 drücken.{% else %}Die Ansage wird übersprungen.{% endif %}</p>
+  {% endif %}
+  <div class="prompt-tools">
+    <form method="post" action="/prompts/{{ p.slug }}/upload" data-audio class="tool" enctype="multipart/form-data">
+      <span class="lbl">Datei</span>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="file" accept="audio/*" required>
+      <button class="primary">Hochladen</button>
+      <span class="status muted" aria-live="polite"></span>
+    </form>
+    <div class="tool" data-rec="/prompts/{{ p.slug }}/upload">
+      <span class="lbl">Im Browser aufnehmen</span>
+      <button type="button" class="rec-start">● Aufnahme starten</button>
+      <button type="button" class="rec-stop" hidden>■ Stopp</button>
+      <span class="level" hidden><i></i></span>
+      <button type="button" class="rec-play" hidden>▶ Anhören</button>
+      <button type="button" class="rec-save primary" hidden>Als Ansage übernehmen</button>
+      <span class="status muted" aria-live="polite"></span>
+    </div>
+    <div class="tool" data-tts="/prompts/{{ p.slug }}/tts-apply">
+      <span class="lbl">Text sprechen lassen (KI)</span>
+      {% if tts_ready %}
+      <textarea maxlength="600" placeholder="z. B. Willkommen beim Pannendienst. Wir verbinden Sie mit dem nächsten freien Mitarbeiter."></textarea>
+      <button type="button" class="tts-go">Erzeugen</button>
+      <audio controls hidden></audio>
+      <form method="post" action="/prompts/{{ p.slug }}/tts-apply" class="inline" hidden>
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="">
+        <button class="primary">Als Ansage übernehmen</button>
+      </form>
+      <span class="status muted" aria-live="polite"></span>
+      {% else %}
+      <span class="muted">Nicht verfügbar: Die KI-Sprachausgabe ist nicht eingerichtet (AI_TTS_* in /etc/voicepath/ai.env) oder der KI-Dienst läuft nicht.</span>
+      {% endif %}
+    </div>
+  </div>
+  {% if not p.system %}
+  <form method="post" action="/prompts/{{ p.slug }}/delete" class="inline" data-confirm="Ansage {{ p.label }} löschen?">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">Ansage löschen</button>
+  </form>
+  {% endif %}
+</section>
+{% endfor %}
+<section class="card">
+  <h2>Neue Ansage</h2>
+  <form method="post" action="/prompts/add" class="row wrap">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="label" required maxlength="60" placeholder="Bezeichnung, z. B. Nachtansage">
+    <input name="slug" required pattern="[a-z0-9][a-z0-9\-]{0,31}" maxlength="32" placeholder="kurzname, z. B. nachtansage">
+    <button class="primary">Anlegen</button>
+  </form>
+</section>
+{% endblock %}

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Agenten{% endblock %}
+{% block content %}
+<h1>Agenten</h1>
+<p class="muted">Ein Agent wird über sein Tischtelefon und/oder seine normale Mobilnummer gerufen, ohne App. Am Handy muss er mit Taste 1 annehmen.</p>
+<section class="card">
+  <table>
+    <thead><tr><th>Name</th><th>Tischtelefon</th><th>Mobil</th><th>Rufgruppen</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+    {% for a in agents %}
+      <tr>
+        <td>{{ a.name }}</td><td>{{ a.ext or '–' }}</td><td>{{ a.mobile or '–' }}</td>
+        <td>{{ (groups.get(a.id) or [])|join(', ') or '–' }}</td>
+        <td>
+          <form method="post" action="/agents/toggle" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ a.id }}">
+            <button>{% if a.active %}angemeldet → abmelden{% else %}abgemeldet → anmelden{% endif %}</button>
+          </form>
+        </td>
+        <td class="actions">
+          {% if user.role == 'admin' %}
+          <a href="/agents?edit={{ a.id }}">Bearbeiten</a>
+          <form method="post" action="/agents/delete" class="inline" data-confirm="Agent {{ a.name }} löschen?">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ a.id }}">
+            <button class="danger">Löschen</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}<tr><td colspan="6" class="muted">Noch keine Agenten.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% if user.role == 'admin' %}
+<section class="card">
+  <h2>{% if edit and edit.id %}Agent bearbeiten{% else %}Agent anlegen{% endif %}</h2>
+  <form method="post" action="/agents/save" class="grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="id" value="{{ edit.id if edit else '' }}">
+    <label>Name <input name="name" required maxlength="40" value="{{ edit.name if edit else '' }}"></label>
+    <label>Mobilnummer <input name="mobile" maxlength="30" placeholder="0170 1234567" value="{{ edit.mobile if edit else '' }}"></label>
+    <label>Tischtelefon
+      <select name="ext">
+        <option value="">– keines –</option>
+        {% for p in phones %}<option value="{{ p.ext }}" {% if edit and edit.ext == p.ext %}selected{% endif %}>{{ p.ext }} · {{ p.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" name="active" value="1" {% if not edit or edit.active %}checked{% endif %}> angemeldet</label>
+    <div><button class="primary">Speichern</button> {% if edit %}<a href="/agents">Abbrechen</a>{% endif %}</div>
+  </form>
+  <p class="muted">Neue Agenten kommen automatisch in die Gruppe „Alle Agenten“. Weitere Gruppen unter <a href="/groups">Rufgruppen</a>.</p>
+</section>
+{% endif %}
+{% endblock %}

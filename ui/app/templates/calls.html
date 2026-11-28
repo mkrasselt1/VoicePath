@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Anrufe{% endblock %}
+{% block content %}
+<h1>Anrufe{% if tag %} mit #{{ tag }}{% endif %}</h1>
+<p class="muted">Für jeden Anruf lässt sich der Weg durch den Ablauf nachvollziehen. Gezeigt werden die letzten 300 Anrufe der aufbewahrten Protokolle.</p>
+<p>
+  {% if tag %}<a href="/calls">× Filter aufheben</a>
+  {% else %}Filter: {% for t in all_tags %}<a class="tag" href="/calls?tag={{ t }}">#{{ t }}</a>{% else %}<span class="muted">noch keine Tags</span>{% endfor %}{% endif %}
+</p>
+<section class="card">{% include "_calls_table.html" %}</section>
+{% endblock %}

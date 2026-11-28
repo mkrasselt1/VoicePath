@@ -1,0 +1,132 @@
+# Sicherheits-Log VoicePath
+
+Nach jedem Feature wird gezielt nach Lücken und Angriffswegen gesucht. Die Funde und Maßnahmen stehen hier.
+
+## Feature 1 – Asterisk-Basis (Trunk, Hotline, Parallelruf, Bestätigung)
+
+| # | Angriffsweg | Risiko | Maßnahme |
+|---|---|---|---|
+| 1 | SIP-Scanner/Brute-Force aus dem Internet | hoch | Kein Port-Forward. PJSIP-ACL nur LAN + Anbieter-Netze. Proxmox-Firewall DROP. `contact_permit` nur LAN |
+| 2 | Toll Fraud über gekapertes Tischtelefon | hoch | Sperrliste 0900/0137/0138/118/019. Ausland standardmäßig aus. Max. 2 Außengespräche pro Telefon |
+| 3 | Dialplan-Injection über `${EXTEN}` (`.`/`!` lassen `&`, `/` zu) | hoch | `FILTER` auf reine Ziffern vor jedem `Dial`, sonst Abweisung |
+| 4 | Manipulierte Anrufernummer | mittel | `FILTER(+0-9)`. PAI nur statisch `OWN_NUMBER` |
+| 5 | Kanal-Blockade durch Anruf-Flut | mittel | Max. 2 gleichzeitige Anrufe pro Nummer, danach Besetzt und Protokolleintrag |
+| 6 | Versionserkennung | niedrig | `user_agent=PBX` |
+| 7 | AMI/ARI/HTTP | hoch | aus, `bindaddr=127.0.0.1`. `res_ari` nicht geladen |
+| 8 | Call-Files, System(), SHELL(), AGI, `#exec` | hoch | `pbx_spool`, `app_system`, `func_shell`, `res_agi` nicht geladen. `execincludes=no`, `live_dangerously=no` |
+
+## Feature 2 – Web-UI, Ablauf-Editor, Anruf-Weg, LXC-Installation
+
+| # | Angriffsweg | Risiko | Maßnahme |
+|---|---|---|---|
+| 1 | Kompromittierte UI schreibt bösartige Asterisk-Konfiguration | hoch | UI schreibt nur JSON/WAV. Der Apply-Dienst (anderer Benutzer) prüft mit `vpschema` (nur `fullmatch`, Typen, Grenzen, Verweise) und erzeugt erst dann die Konfiguration. Ungültige Daten: alte Konfiguration bleibt aktiv |
+| 2 | **Gefunden:** Agent-„Mobilnummer“ 0900…/00… → jeder Hotline-Anruf ruft eine Premiumnummer | hoch | Sperrliste (`00`, `0900`, `0137`, `0138`, `0180`, `0181`, `019`, `012`, `0700`, `0118`) im gemeinsamen Schema, also in UI **und** Apply. Test vorhanden |
+| 3 | Zeilenumbruch-Injection in Konfigurationswerte | hoch | Alle Prüfungen mit `fullmatch` (`$` würde `\n` durchlassen). Namen ohne `[ ] ; " =`. Test vorhanden |
+| 4 | Symlink-Angriff über das Ansagen-Verzeichnis | mittel | Apply liest mit `O_NOFOLLOW`, prüft auf normale Datei, Größenlimit |
+| 5 | Bösartige Audiodateien (Parser-Lücken) | mittel | Server nimmt nur PCM-WAV 8 kHz/mono/16 Bit an und schreibt sie neu. Die Umwandlung anderer Formate passiert im Browser |
+| 6 | Passwort-Brute-Force / Credential Stuffing | hoch | argon2id. Sperre nach 5 Fehlversuchen pro Benutzer bzw. 20 pro IP in 15 min. Pflicht-2FA (TOTP, Schutz gegen Wiederverwendung, max. 5 Versuche pro Sitzung) |
+| 7 | Session-Diebstahl/-Fixation | hoch | `__Host-`-Cookie, `Secure`, `HttpOnly`, `SameSite=Strict`. Token nur als SHA-256 in der DB. Neue Sitzung nach 2FA. Leerlauf 60 min, max. 12 h. Passwortwechsel beendet andere Sitzungen |
+| 8 | CSRF | hoch | Synchronizer-Token pro Sitzung **und** Origin-Prüfung bei jedem POST. Andere Methoden → 405 |
+| 9 | XSS (Anrufernummern/Namen von außen) | hoch | Jinja-Autoescape, strikte CSP (`script-src 'self'`, kein Inline-JS), Graph als serverseitiges SVG, Trace-Felder doppelt gefiltert (Dialplan + Regex) |
+| 10 | DNS-Rebinding / Host-Header | mittel | Host-Allowlist (`UI_HOSTS`) |
+| 11 | Path Traversal (Voicemail, Ansagen, Knoten) | hoch | Nur Regex-geprüfte IDs. Keine Pfade aus Benutzereingaben. Symlinks bei Voicemail abgelehnt |
+| 12 | Clickjacking, Sniffing, Referrer-Leak | niedrig | `frame-ancestors 'none'`, `X-Frame-Options`, `nosniff`, `no-referrer`, HSTS |
+| 13 | Große/Chunked-Anfragen (DoS) | mittel | POST nur mit Content-Length ≤ 6 MB. `limit-concurrency`. **Gefunden:** Übersicht las bei jedem Auto-Refresh bis 30 MB Protokoll, jetzt nur die aktuelle Datei |
+| 14 | Rechteausweitung im Container | hoch | Drei getrennte Dienste/Benutzer. systemd-Härtung (`ProtectSystem=strict`, keine Capabilities außer Port 443 für die UI, `NoNewPrivileges`, Syscall-Filter). UI hat keinen Zugriff auf `/etc/asterisk` und die SIP-Zugangsdaten. Apply hat kein Netzwerk (`AF_UNIX` only) |
+| 15 | Secrets im Klartext | mittel | SIP-Daten nur in `/etc/voicepath/voicepath.env` (root, 600). Telefon-Passwörter nur als MD5-Digest (SIP-bedingt). UI-Passwörter argon2id. Helper überträgt Secrets per Datei (077, danach `shred`), nicht über die Kommandozeile |
+| 16 | Erreichbarkeit/Angriffsfläche des Containers | hoch | Unprivilegierter LXC. Proxmox-Firewall außerhalb des Containers (policy DROP). SSH aus. Automatische Sicherheitsupdates |
+| 17 | Rollenmissbrauch | mittel | `dispo` darf nur Übersicht, Anrufe, Voicemail und Agenten an/ab. Alles andere nur `admin`. Letzter Admin kann nicht gesperrt werden. Alle Änderungen im Audit-Log |
+
+## Feature 3 – Node-RED-artiger Editor, Tags, Bedingungen
+
+| # | Angriffsweg | Risiko | Maßnahme |
+|---|---|---|---|
+| 1 | Manipulierter Ablauf über die JSON-Schnittstelle `/flow/save` | hoch | CSRF-Token im Header **und** Origin-Prüfung, nur `application/json`, vollständige Schemaprüfung. Test: Injection in Knotenziele, Tags und Vorwahlen wird abgewiesen |
+| 2 | JSON-Bomben (tiefe Verschachtelung, Größe) | mittel | Body ≤ 6 MB. `RecursionError` → 400. Max. 200 Knoten, Positionen 0–20000 |
+| 3 | DOM-XSS im Editor | hoch | Editor baut das DOM nur mit `createElement`/`textContent`, ohne `innerHTML`. Daten als `application/json` mit `tojson`-Maskierung. CSP ohne `unsafe-inline`/`unsafe-eval`. Browsertest prüft auf JS-Fehler |
+| 4 | Tags/Vorwahlen als Dialplan-Code | hoch | Tags nur `[a-z0-9]`, Vorwahlen nur `+\d`. Daraus werden nur Variablennamen/Vergleiche erzeugt |
+| 5 | **Gefunden (Browsertest):** `Referrer-Policy: no-referrer` ließ Chrome bei Formularen `Origin: null` senden, die Origin-Prüfung hätte jede Anmeldung blockiert | mittel | `same-origin`: Nach außen geht weiterhin nichts, eigene Anfragen tragen die Herkunft |
+| 6 | Bedingung „Anrufernummer beginnt mit“ als Berechtigung | mittel | **Hinweis:** Anrufernummern lassen sich fälschen. Nur für Komfort-Routing nutzen, nie als Zugangskontrolle |
+
+## Feature 4 – KI über die OpenAI-kompatible Schnittstelle
+
+| # | Angriffsweg | Risiko | Maßnahme |
+|---|---|---|---|
+| 1 | Prompt-Injection durch Anrufer („Ignoriere alle Regeln …“) | hoch | Das Modell steuert nichts direkt: Ausgang nur aus der Kategorien-/Statusliste des Knotens, Tags nur aus der erlaubten Liste, Felder nur konfigurierte Schlüssel (≤ 200 Zeichen), Antworttext ≤ 500 Zeichen. Asterisk prüft Ausgang und Tags erneut (`FILTER`, `DIALPLAN_EXISTS`). Test mit „bösem Modell“ vorhanden |
+| 2 | Datenabfluss durch Umbiegen der KI-Endpunkte | hoch | URLs/Schlüssel nur in `/etc/voicepath/ai.env` (root 600). UI und Asterisk haben keinen Zugriff (`InaccessiblePaths`). `http` nur für private Adressen, sonst `https`. Keine Weiterleitungen, keine Zugangsdaten in der URL |
+| 3 | Fremde Prozesse sprechen den AudioSocket an | mittel | Bindung nur an 127.0.0.1, Peer-Prüfung. Jede Sitzung braucht eine passende Anfrage-Datei. **Gefunden:** Anfrage-/Ergebnisdateien lagen in der Gruppe der UI, jetzt eigene Gruppe `vpaiio` (nur Asterisk + KI). Gefälschte Anfragen werden abgewiesen (Test) |
+| 4 | Kosten-DoS durch wiederholte Anrufe | mittel | **Neu:** max. 10 KI-Sitzungen pro Nummer und Stunde, max. 6 gleichzeitig, Runden-/Zeitlimits pro Knoten. Empfehlung: zusätzlich Budget-Limit beim Anbieter |
+| 5 | Übergroße oder bösartige Antworten des Anbieters | mittel | Antwortgrößen begrenzt (Chat 200 KB, Audio 30 MB). Eigener, strenger WAV-Parser. JSON-Typprüfung |
+| 6 | Falschaussagen der KI | mittel | Feste Regeln im Systemprompt (keine Preise/Zeiten, bei Gefahr 112, auf Wunsch Mensch). KI-Hinweis wird immer gesprochen (KI-Verordnung Art. 50). „KI-Gespräch“ ist der riskanteste Knoten und sollte nur für allgemeine Auskünfte dienen |
+| 7 | Personenbezogene Daten (Stimme, Standort, Kennzeichen) | hoch | Gespräche mit Menschen werden nur über den Knoten „Aufnahme“ aufgezeichnet (siehe Feature 7). KI-Protokolle nur unter `/var/lib/voicepath/ai`, automatische Löschung nach 90 Tagen, keine Inhalte im Systemjournal. Bei Cloud-Anbietern: Vertrag zur Auftragsverarbeitung nötig |
+| 8 | Rechte des KI-Dienstes | mittel | Eigener Benutzer `vpai`, schreibt nur in `/var/lib/voicepath/ai`, keine Capabilities, Syscall-Filter, `MemoryDenyWriteExecute` |
+
+**Restrisiken / offen**
+- Ausgehender Verkehr des Containers ist nicht auf die KI-Endpunkte beschränkt (Proxmox `policy_out: ACCEPT`). Bei Cloud-KI sollten die OUT-Regeln auf Anbieter und Updates begrenzt werden.
+- Prompt-Injection lässt sich nicht vollständig ausschließen. Die Wirkung ist aber auf erlaubte Ausgänge, Tags und gesprochenen Text begrenzt.
+- AudioSocket und Asterisk-Interaktion sind nur mit einem Nachbau getestet, nicht gegen ein echtes Asterisk.
+
+## Feature 5 – Mensch-Fallback und lokale Demo
+
+| # | Angriffsweg | Risiko | Maßnahme |
+|---|---|---|---|
+| 1 | Fallback-Gruppe/-Zeit als Dialplan-Code | hoch | Beides nur ganze Zahlen aus dem Schema (Gruppe muss existieren, 10–300 s). Die UI prüft das, der Apply-Dienst prüft es erneut |
+| 2 | Endlosschleife oder Rekursion über den Fallback | mittel | `vp-fallback` betritt den Ablauf nie wieder und läuft dank `VP_FB` höchstens einmal je Anruf. Danach nur noch Voicemail oder Auflegen |
+| 3 | Fallback umgeht das Kanalbudget bzw. ruft teure Ziele | mittel | Wählt über dasselbe `vp-build` wie Rufgruppen: Handys nur bei freien Kanälen, nur geprüfte Inlandsnummern |
+| 4 | Fallback-Gruppe wird gelöscht → keine gültige Konfiguration mehr | mittel | Löschen wird abgelehnt, solange sie eingestellt ist. Ältere Installationen ohne Gruppe 1 bekommen den Wert 0 (direkt Voicemail) |
+| 5 | Hängender KI-Anbieter hält Anrufer fest | mittel | **Neu:** Zeitlimit je KI-Anfrage (`AI_HTTP_TIMEOUT`, 3–60 s, Standard 15 s), danach Fehler-Ausgang bzw. Fallback |
+| 6 | Demo mit bekanntem Passwort wird erreichbar | mittel | Bindung nur an 127.0.0.1, Host-Allowlist `localhost`, nicht im Installationspaket (`dev/` wird weder vom Proxmox-Script noch von `setup.sh` kopiert) |
+| 7 | Demo überschreibt bzw. löscht echte Daten (`--data`, `--reset`) | hoch | **Gefunden beim Bau:** `--reset` hätte jeden angegebenen Ordner gelöscht. Jetzt nur Ordner mit Markierungsdatei `.voicepath-demo`, sonst Abbruch ohne Änderung (getestet) |
+
+**Restrisiko:** Wer die KI absichtlich scheitern lässt, landet schneller beim Menschen. Das ist so gewollt.
+
+## Feature 6 – Mehrere Rufnummern, neues Menü
+
+| # | Angriffsweg | Risiko | Maßnahme |
+|---|---|---|---|
+| 1 | Rufnummer eines Eingangs als Dialplan-Code (`030,1,System(…)`, Zeilenumbrüche) | hoch | Nur `+` und ASCII-Ziffern, max. 16 Stellen, geprüft in UI **und** Apply-Dienst. Daraus entstehen nur Extension-Namen. Test vorhanden |
+| 2 | **Gefunden:** `\d` in Python-Regex akzeptiert auch Unicode-Ziffern (z. B. arabisch-indische `٣`). Das betraf alle Prüfungen (Mobilnummern, Durchwahlen, Knoten-IDs, PIN) | mittel | Überall durch `[0-9]` ersetzt. Keine Injection möglich (keine Sonderzeichen), aber ungültige Konfiguration und Umgehung der Sperrlisten-Logik wären denkbar gewesen. Test mit Unicode-Ziffern vorhanden |
+| 3 | Gefälschter `To`-Header wählt einen anderen Eingang | niedrig | Nur Anrufe vom Anbieter (ACL/identify) erreichen `from-trunk`. Der Header wird auf `+0-9` gefiltert. Eingänge sind Routing, keine Berechtigung |
+| 4 | Mehrdeutige Schreibweisen (030… und +4930… als zwei Eingänge) | niedrig | Alle Schreibweisen werden berechnet, Überschneidungen werden abgelehnt |
+| 5 | Menü: Skript im Kopfbereich, Abmelden per GET | niedrig | Menüs mit `details`/`summary` und externem `app.js` (CSP unverändert, kein Inline-JS). Abmelden bleibt POST mit CSRF-Token. Der aktuelle Pfad wird nur verglichen und von Jinja maskiert |
+
+Hinweis zur Entwicklung: Ein Ersetzen per `sed` über die Shell ging beim Bau schief und hätte vier Dateien beschädigt. Das wurde vor jedem Test bemerkt, vollständig wiederhergestellt und mit allen Testläufen bestätigt.
+
+## Feature 7 – Ansagen aufnehmen/per TTS, Sprachausgabe- und Aufnahme-Knoten, neue Bedingungen
+
+| # | Angriffsweg | Risiko | Maßnahme |
+|---|---|---|---|
+| 1 | Mikrofonzugriff durch eingeschleustes Skript | mittel | `Permissions-Policy: microphone=(self)` nur auf `/prompts`, überall sonst `microphone=()`. CSP unverändert ohne Inline-Skript. Test prüft beide Header |
+| 2 | Hochgeladene/aufgenommene Audiodaten als Angriffsweg | mittel | Umwandlung im Browser, Server nimmt weiterhin nur WAV 8 kHz/mono/16 Bit an und schreibt es neu |
+| 3 | TTS: UI soll Endpunkt/Schlüssel nicht kennen | hoch | UI legt nur Text ab (`ai/ttsreq`, 600 Zeichen, Steuerzeichen verboten), der KI-Dienst prüft erneut und liefert WAV in `ai/ttsres`. IDs sind 128-Bit-Zufall, nur `[0-9a-f]{32}` wird gelesen. Pfad-Tricks getestet |
+| 4 | TTS-Kosten-DoS | mittel | 40 Anfragen/Stunde je Benutzer (UI) und 60/Stunde gesamt (`AI_MAX_TTS_PER_HOUR`, KI-Dienst). Nur Admins. Der Knoten „Sprachausgabe“ nutzt den Cache je Text |
+| 5 | Heimliche Gesprächsaufzeichnung | hoch | Mitschnitt nur über den Knoten „Aufnahme“, dessen Hinweis-Ansage im Schema Pflicht ist. Aufnahme nur, solange mit dem Agenten verbunden (`MixMonitor b`). Hinweis im Editor und README zu § 201 StGB/Einwilligung der Mitarbeiter |
+| 6 | Zugriff auf Aufnahmen | hoch | Dateiname nur aus Anruf-ID (Ziffern/Punkt) und Knoten-ID, beides per Regex geprüft. Kein Symlink-Folgen. Jedes Anhören steht im Protokoll. Löschen nur `admin`. Automatische Löschung nach Frist (1–365 Tage), der Apply-Dienst löscht nur Dateien mit passendem Namensmuster |
+| 7a | Nachricht ohne Ansage (für automatische Auftragsanrufe) | mittel | Nur im Modus „Nachricht“ erlaubt, der Mitschnitt mit Agenten braucht weiter den Pflicht-Hinweis (Schema-Test). Anrufernummern lassen sich fälschen: Die Bedingung dient nur dem Routing, die Aufnahme wird nicht automatisch als echt angesehen |
+| 7 | Bedingung „umkehren“ als Code | niedrig | Nur echtes `true`/`false` erlaubt, erzeugt nur andere Sprungziele |
+| 8 | **Gefunden:** Die Route `/prompts/tts/{id}.wav` wurde von `/prompts/tts/{id}` verdeckt; `hidden` wirkte bei Formularen mit `display`-Regel nicht | niedrig | Reihenfolge korrigiert; `[hidden]` gilt jetzt immer. Beides funktional, ohne Sicherheitsfolgen (leere ID wird abgewiesen) |
+
+**Restrisiken:** Asterisk ist ebenfalls in der Gruppe `voicepath` und könnte TTS-Anfragen ablegen (begrenzt durch die Stundengrenze). Die UI darf Aufnahmen lesen und löschen; eine kompromittierte UI hätte also Zugriff auf Aufnahmen. Browser-Aufnahme nur per Chromium-Test mit simuliertem Mikrofon geprüft.
+
+## Feature 8 – Weiche, Anruf nach draußen mit Angerufenen-Seite, Aufnahme bis zum Auflegen
+
+| # | Angriffsweg | Risiko | Maßnahme |
+|---|---|---|---|
+| 1 | Gebührenbetrug über den Ablauf (Anruf an teure/ausländische Nummern) | hoch | Nur Ziele aus „Ziele nach draußen“; dieselbe Sperrliste wie bei Agenten (Ausland, 0900, 0137, 0180, 019 …), geprüft in UI **und** Apply-Dienst. Im Dialplan steht nur `VP_D_<id>` aus der geprüften Konfiguration. Kanalbudget plus Höchstzahl gleichzeitiger Ablauf-Anrufe (`MAX_FLOW_OUT`). Flutschutz je Anrufernummer greift vorher |
+| 2 | Gefälschte Absendernummer (CLI) | mittel | Wählbar nur: Anrufernummer (CLIP no screening, vom Netz kommend), Hauptnummer oder Nummer eines eigenen Eingangs (+…). P-Asserted-Identity ist immer die Hauptnummer. Keine frei eingebbaren Nummern |
+| 3 | Angerufenen-Seite als Umweg (Rufgruppe/KI-Gespräch/weitere Anrufe aus dem Dial heraus) | mittel | Erlaubte Knotentypen fest (`CALLEE_TYPES`), Knoten dürfen nicht zu beiden Seiten gehören, „Verbinden/Ablehnen“ nur auf der Angerufenen-Seite. Schleifen auf der Angerufenen-Seite legen beim Angerufenen auf |
+| 4 | **Gefunden:** Ungültige Typen im JSON (z. B. Liste statt Text bei Knotentyp/Art) führten zu Python-`TypeError` (Fehler 500 statt 400) | niedrig | Typprüfung vor jedem Listen-/Wörterbuch-Vergleich. Test mit solchen Eingaben vorhanden |
+| 5 | Weiche: falsche Ausgänge, zu viele Regeln | niedrig | Höchstens 12 Regeln, nur Ausgänge `r1…rN`/`else`, Namen begrenzt |
+| 6 | Aufnahme bis zum Auflegen ohne Hinweis | mittel | Nur im Modus „Nachricht“ (für automatische Anrufe gedacht), höchstens 10 Minuten, Löschfrist und Protokoll wie bisher. Mitschnitt mit Agenten weiter nur mit Hinweis |
+
+**Restrisiken:** Ob der Anbieter die angezeigte Nummer (CLIP no screening) annimmt, ist nicht prüfbar ohne echten Trunk. Die Angerufenen-Seite (Dial `U()`) ist nur im erzeugten Dialplan geprüft, nicht gegen ein echtes Asterisk.
+
+## Restrisiken aus Feature 1–2
+- Die Datacenter-Firewall muss in Proxmox aktiv sein, sonst greifen die CT-Regeln nicht. Das Script warnt nur und schaltet sie nicht selbst ein, um den Host-Zugang nicht zu gefährden.
+- Das selbstsignierte Zertifikat verleitet zum Wegklicken von Warnungen (MITM im LAN). Besser: eigene CA oder das Zertifikat auf den Clients importieren.
+- Python-Pakete sind auf feste Versionen gepinnt, aber ohne Hash-Pinning (`--require-hashes`). Das sollte vor dem Produktivbetrieb nachgezogen werden.
+- TOTP-Secrets liegen unverschlüsselt in der UI-Datenbank (Rechte 700, Benutzer vpui).
+- Wer einen Benutzernamen kennt, kann ihn per Fehlversuchen für 15 min sperren. Das ist im LAN akzeptiert.
+- Anonyme Anrufer laufen nicht durch das Limit pro Nummer und sind nur über die Gesamtkanäle begrenzt.
+- `nesting=1` am LXC ist nötig für die systemd-Härtung und vergrößert die Angriffsfläche leicht.
+- Der Asterisk-Teil (Dialplan/PJSIP) ist noch nicht gegen ein echtes Asterisk getestet, siehe Testplan im README.

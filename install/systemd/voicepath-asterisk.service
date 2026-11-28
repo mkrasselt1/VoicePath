@@ -1,0 +1,47 @@
+[Unit]
+Description=VoicePath Asterisk
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=asterisk
+Group=asterisk
+SupplementaryGroups=voicepath vpaiio
+UMask=0007
+EnvironmentFile=/etc/voicepath/voicepath.env
+RuntimeDirectory=asterisk
+RuntimeDirectoryMode=0750
+WorkingDirectory=/var/lib/asterisk
+# Erzeugt trunk.conf/phones.conf/flow.conf aus geprüften Daten
+ExecStartPre=/usr/bin/python3 /opt/voicepath/asterisk/vp-apply.py init
+ExecStart=/usr/sbin/asterisk -f -n -C /etc/asterisk/asterisk.conf
+ExecReload=/usr/sbin/asterisk -rx "core reload"
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+
+# Härtung
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/asterisk /var/log/asterisk /var/spool/asterisk /etc/asterisk/voicepath /var/lib/voicepath/sounds /var/lib/voicepath/control/status /var/lib/voicepath/ai/req
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

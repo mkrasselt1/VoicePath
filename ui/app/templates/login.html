@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Anmelden{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>VoicePath</h1>
+  <form method="post" action="/login" class="stack">
+    <label>Benutzername <input name="username" autocomplete="username" required maxlength="64" autofocus></label>
+    <label>Passwort <input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
+    <button class="primary">Anmelden</button>
+  </form>
+</section>
+{% endblock %}

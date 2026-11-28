@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Anruf{% endblock %}
+{% block content %}
+<p><a href="/calls">← Alle Anrufe</a></p>
+<h1>Anruf {{ call.caller or '' }} · {{ call.start|dt }}</h1>
+<div class="tiles">
+  <div class="tile"><span class="k">Richtung</span><span class="v">{{ call.direction }}</span></div>
+  <div class="tile {% if call.answered_by %}good{% elif call.outcome == 'Verpasst' %}bad{% endif %}"><span class="k">Ergebnis</span><span class="v">{{ call.outcome }}</span></div>
+  <div class="tile"><span class="k">Gespräch</span><span class="v">{{ call.talk|dur if call.talk is defined else '–' }}</span></div>
+  <div class="tile"><span class="k">Ablauf-Version</span><span class="v">{{ version or '–' }}</span></div>
+</div>
+
+<p>{% for t in call.tags %}<a class="tag" href="/calls?tag={{ t }}">#{{ t }}</a>{% endfor %}{% for t in call.sys_tags %}<a class="tag sys" href="/calls?tag={{ t }}">{{ t }}</a>{% endfor %}</p>
+{% if graph %}
+<section class="card">
+  <h2>Weg durch den Ablauf</h2>
+  <p class="muted">Hervorgehoben: besuchte Knoten und benutzte Verbindungen (Stand der Ablauf-Version zum Zeitpunkt des Anrufs).</p>
+  {% include "_graph.html" %}
+</section>
+{% endif %}
+
+{% if recordings %}
+<section class="card">
+  <h2>Aufnahmen</h2>
+  <p class="muted small">Jedes Anhören wird im Protokoll vermerkt. Automatische Löschung nach der Frist unter Einstellungen.</p>
+  {% for r in recordings %}
+  <div class="rec-row">
+    <strong>{{ r.label }}</strong> <span class="muted">{{ r.mtime|dt }} · ca. {{ r.seconds|dur }}</span>
+    <audio controls preload="none" src="/calls/{{ call.id }}/rec/{{ r.node }}.wav"></audio>
+    {% if user.role == 'admin' %}
+    <form method="post" action="/calls/{{ call.id }}/rec/{{ r.node }}/delete" class="inline" data-confirm="Aufnahme endgültig löschen?">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">Löschen</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if ai %}
+<section class="card">
+  <h2>KI-Gespräch</h2>
+  {% set show_turns = True %}
+  {% include "_ai_log.html" %}
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Zeitverlauf</h2>
+  <ol class="timeline">
+    {% for t in timeline %}
+      <li><span class="t">+{{ t.offset }} s</span> {{ t.text }}</li>
+    {% endfor %}
+  </ol>
+</section>
+{% endblock %}

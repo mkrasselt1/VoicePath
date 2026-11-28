@@ -1,0 +1,16 @@
+<table>
+  <thead><tr><th>Zeit</th><th>Richtung</th><th>Nummer</th><th>Ergebnis</th><th>Gespräch</th><th>Tags</th><th></th></tr></thead>
+  <tbody>
+  {% for k in calls %}
+    <tr>
+      <td>{{ k.start|dt }}</td>
+      <td>{{ k.direction }}</td>
+      <td>{{ k.caller or '–' }}</td>
+      <td>{% if k.answered_by %}<span class="pill good">{{ k.outcome }}</span>{% elif k.outcome == 'Voicemail' %}<span class="pill warn">Voicemail</span>{% elif k.outcome == 'Verpasst' %}<span class="pill bad">Verpasst</span>{% else %}{{ k.outcome }}{% endif %}</td>
+      <td>{{ k.talk|dur if k.talk is defined else '–' }}</td>
+      <td>{% for t in k.tags %}<a class="tag" href="/calls?tag={{ t }}">#{{ t }}</a>{% endfor %}{% for t in k.sys_tags %}<a class="tag sys" href="/calls?tag={{ t }}">{{ t }}</a>{% endfor %}</td>
+      <td><a href="/calls/{{ k.id }}">Weg ansehen</a></td>
+    </tr>
+  {% else %}<tr><td colspan="7" class="muted">Noch keine Anrufe protokolliert.</td></tr>{% endfor %}
+  </tbody>
+</table>

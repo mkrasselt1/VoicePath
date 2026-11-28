@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Telefone{% endblock %}
+{% block content %}
+<h1>Tischtelefone</h1>
+<p class="muted">SIP-Telefone im LAN. Sie belegen keinen Kanal beim Anbieter. Passwörter werden nur einmal angezeigt, gespeichert wird nur ein Hash.</p>
+<section class="card">
+  <table>
+    <thead><tr><th>Durchwahl</th><th>Name</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+    {% for p in phones %}
+      <tr>
+        <td>{{ p.ext }}</td><td>{{ p.name }}</td>
+        <td>{% if p.ext in online %}<span class="pill good">online</span>{% else %}<span class="pill">offline</span>{% endif %}</td>
+        <td class="actions">
+          <form method="post" action="/phones/password" class="inline" data-confirm="Neues Passwort für {{ p.ext }} erzeugen? Das Telefon muss danach neu eingerichtet werden.">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="ext" value="{{ p.ext }}"><button>Neues Passwort</button>
+          </form>
+          <form method="post" action="/phones/delete" class="inline" data-confirm="Telefon {{ p.ext }} löschen?">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="ext" value="{{ p.ext }}"><button class="danger">Löschen</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}<tr><td colspan="4" class="muted">Noch keine Telefone.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+<section class="card">
+  <h2>Telefon anlegen</h2>
+  <form method="post" action="/phones/add" class="row wrap">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="ext" required pattern="2[0-9]{2}" maxlength="3" placeholder="Durchwahl 2xx">
+    <input name="name" required maxlength="40" placeholder="Name, z. B. Dispo 1">
+    <button class="primary">Anlegen</button>
+  </form>
+</section>
+{% endblock %}

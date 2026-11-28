@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Rufgruppen{% endblock %}
+{% block content %}
+<h1>Rufgruppen</h1>
+<p class="muted">Bei einer Rufgruppe klingeln alle angemeldeten Mitglieder gleichzeitig, auf Tischtelefon und Handy. Mitglieder ändern sich sofort, ohne dass der Ablauf neu veröffentlicht werden muss.</p>
+{% for g in groups %}
+<section class="card">
+  <form method="post" action="/groups/save" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ g.id }}">
+    <label>Name <input name="name" value="{{ g.name }}" required maxlength="40"></label>
+    <fieldset class="checks"><legend>Mitglieder</legend>
+      {% for a in agents %}
+        <label class="check"><input type="checkbox" name="members" value="{{ a.id }}" {% if a.id in members.get(g.id, []) %}checked{% endif %}> {{ a.name }}{% if not a.active %} <span class="muted">(abgemeldet)</span>{% endif %}</label>
+      {% else %}<span class="muted">Noch keine Agenten.</span>{% endfor %}
+    </fieldset>
+    <div><button class="primary">Speichern</button></div>
+  </form>
+  <form method="post" action="/groups/delete" class="inline" data-confirm="Gruppe {{ g.name }} löschen?">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ g.id }}">
+    <button class="danger">Gruppe löschen</button>
+  </form>
+</section>
+{% endfor %}
+<section class="card">
+  <h2>Neue Rufgruppe</h2>
+  <form method="post" action="/groups/save" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="name" required maxlength="40" placeholder="z. B. Bereitschaft Nacht">
+    <button class="primary">Anlegen</button>
+  </form>
+</section>
+{% endblock %}

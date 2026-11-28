@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Voicemail{% endblock %}
+{% block content %}
+<h1>Voicemail</h1>
+<section class="card">
+  <table>
+    <thead><tr><th>Zeit</th><th>Anrufer</th><th>Länge</th><th>Nachricht</th><th></th></tr></thead>
+    <tbody>
+    {% for m in messages %}
+      <tr>
+        <td>{{ m.origtime|dt }}{% if m.folder == 'INBOX' %} <span class="pill warn">neu</span>{% endif %}</td>
+        <td>{{ m.callerid }}
+          {% if m.ai %}
+            <div class="vm-ai">
+              {% if m.ai.summary %}<p><strong>{{ m.ai.summary }}</strong></p>{% endif %}
+              {% for k, v in m.ai.fields.items() %}<span class="muted">{{ k }}:</span> {{ v }}<br>{% endfor %}
+              {% for t in m.ai.tags %}<span class="tag">#{{ t }}</span>{% endfor %}
+              {% if m.ai.transcript %}<details><summary>Transkript</summary><p>{{ m.ai.transcript }}</p></details>{% endif %}
+            </div>
+          {% endif %}
+        </td>
+        <td>{{ m.duration|dur }}</td>
+        <td>{% if m.has_audio %}<audio controls preload="none" src="/voicemail/{{ m.folder }}/{{ m.msg }}.wav"></audio>{% else %}–{% endif %}</td>
+        <td>
+          <form method="post" action="/voicemail/delete" class="inline" data-confirm="Nachricht löschen?">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="folder" value="{{ m.folder }}"><input type="hidden" name="msg" value="{{ m.msg }}">
+            <button class="danger">Löschen</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}<tr><td colspan="5" class="muted">Keine Nachrichten.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

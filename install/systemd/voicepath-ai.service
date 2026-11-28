@@ -1,0 +1,42 @@
+[Unit]
+Description=VoicePath KI-Dienst (AudioSocket 127.0.0.1:9092, OpenAI-kompatible Endpunkte)
+After=network-online.target voicepath-apply.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vpai
+Group=vpai
+SupplementaryGroups=voicepath vpaiio
+UMask=0007
+EnvironmentFile=/etc/voicepath/ai.env
+ExecStart=/opt/voicepath/venv/bin/python /opt/voicepath/ai/vpai.py
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/voicepath/ai
+InaccessiblePaths=-/etc/asterisk -/etc/voicepath/voicepath.env -/etc/voicepath/ui.env -/var/lib/voicepath/ui -/var/lib/asterisk
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

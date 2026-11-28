@@ -1,0 +1,42 @@
+[Unit]
+Description=VoicePath Apply (prüft UI-Daten, erzeugt Asterisk-Konfiguration, schreibt Status)
+After=voicepath-asterisk.service
+Requires=voicepath-asterisk.service
+
+[Service]
+Type=simple
+User=asterisk
+Group=asterisk
+SupplementaryGroups=voicepath
+UMask=0007
+EnvironmentFile=/etc/voicepath/voicepath.env
+ExecStart=/usr/bin/python3 /opt/voicepath/asterisk/vp-apply.py watch
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths=/etc/asterisk/voicepath /var/lib/voicepath/sounds /var/lib/voicepath/control/status -/run/asterisk -/var/spool/asterisk/voicepath-rec
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

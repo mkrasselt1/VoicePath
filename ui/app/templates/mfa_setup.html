@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}2FA einrichten{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Zwei-Faktor-Anmeldung einrichten</h1>
+  <p>Die Anmeldung ist nur mit zweitem Faktor möglich. Den QR-Code mit einer Authenticator-App scannen (z.&nbsp;B. Aegis, Google oder Microsoft Authenticator) und den angezeigten Code eingeben.</p>
+  <img class="qr" src="{{ qr }}" alt="QR-Code für die Authenticator-App" width="250" height="250">
+  <p class="muted">Manuell: <code class="secret">{{ secret }}</code></p>
+  <form method="post" action="/mfa/setup" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" required autofocus></label>
+    <button class="primary">Einrichten</button>
+  </form>
+</section>
+{% endblock %}

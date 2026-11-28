@@ -1,0 +1,14 @@
+# Aufbewahrung: 13 Wochen (ca. 3 Monate). Datenschutz: Anrufdaten nicht länger als nötig aufbewahren.
+/var/log/asterisk/messages /var/log/asterisk/security /var/log/asterisk/vp-trace.log /var/log/asterisk/cdr-csv/Master.csv {
+    weekly
+    rotate 13
+    missingok
+    notifempty
+    compress
+    delaycompress
+    create 0640 asterisk voicepath
+    sharedscripts
+    postrotate
+        /usr/sbin/asterisk -rx 'logger reload' >/dev/null 2>&1 || true
+    endscript
+}

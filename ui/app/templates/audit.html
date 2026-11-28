@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Protokoll{% endblock %}
+{% block content %}
+<h1>Protokoll</h1>
+<section class="card">
+  <h2>Änderungen und Anmeldungen</h2>
+  <table>
+    <thead><tr><th>Zeit</th><th>Benutzer</th><th>IP</th><th>Aktion</th><th>Detail</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr><td>{{ r.ts|dt }}</td><td>{{ r.username }}</td><td>{{ r.ip }}</td><td>{{ r.action }}</td><td class="wrap-any">{{ r.detail }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+<section class="card">
+  <h2>Asterisk-Sicherheitslog</h2>
+  <p class="muted">Fehlgeschlagene SIP-Anmeldungen, ACL-Treffer und Ähnliches (letzte 200 Zeilen).</p>
+  <pre class="log">{% for l in seclog %}{{ l }}
+{% else %}Keine Einträge.{% endfor %}</pre>
+</section>
+{% endblock %}

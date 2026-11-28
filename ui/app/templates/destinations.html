@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Ziele nach draußen{% endblock %}
+{% block content %}
+<h1>Ziele nach draußen</h1>
+<p class="muted">Nur diese Nummern kann der Ablauf mit dem Knoten „Anruf nach draußen“ anrufen. Erlaubt sind deutsche Festnetz- und Mobilnummern; Ausland, 0900, 0137, 0180 usw. sind gesperrt (Schutz vor Gebührenbetrug). Welche Nummer der Angerufene sieht, stellt man im Knoten ein.</p>
+<section class="card">
+  <table>
+    <thead><tr><th>Name</th><th>Rufnummer</th><th></th></tr></thead>
+    <tbody>
+    {% for d in dests %}
+      <tr>
+        <td colspan="2">
+          <form method="post" action="/destinations/save" class="row wrap">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ d.id }}">
+            <input name="name" value="{{ d.name }}" required maxlength="40" aria-label="Name">
+            <input name="number" value="{{ d.number }}" required maxlength="40" aria-label="Rufnummer" inputmode="tel">
+            <button>Speichern</button>
+          </form>
+        </td>
+        <td>
+          <form method="post" action="/destinations/delete" class="inline" data-confirm="Ziel {{ d.name }} löschen?">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ d.id }}">
+            <button class="danger">Löschen</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="3" class="muted">Noch keine Ziele.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+<section class="card">
+  <h2>Neues Ziel</h2>
+  <form method="post" action="/destinations/save" class="row wrap">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="name" required maxlength="40" placeholder="z. B. Partnerwerkstatt Müller">
+    <input name="number" required maxlength="40" placeholder="z. B. 030 1234567" inputmode="tel">
+    <button class="primary">Anlegen</button>
+  </form>
+</section>
+{% endblock %}

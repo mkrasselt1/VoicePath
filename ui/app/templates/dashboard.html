@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Übersicht{% endblock %}
+{% block head %}<meta http-equiv="refresh" content="30">{% endblock %}
+{% block content %}
+<h1>Übersicht</h1>
+<div class="tiles">
+  <div class="tile {% if st.stale or not st.asterisk_up %}bad{% else %}good{% endif %}">
+    <span class="k">Telefonanlage</span>
+    <span class="v">{% if st.stale or not st.asterisk_up %}keine Verbindung{% else %}läuft{% endif %}</span>
+  </div>
+  <div class="tile {% if st.trunk_registered %}good{% else %}bad{% endif %}">
+    <span class="k">SIP-Anbieter</span>
+    <span class="v">{% if st.trunk_registered %}angemeldet{% else %}nicht angemeldet{% endif %}</span>
+  </div>
+  <div class="tile"><span class="k">Laufende Gespräche</span><span class="v">{{ st.active_calls if st.active_calls is not none else '–' }}</span></div>
+  <div class="tile {% if vm_new %}warn{% endif %}"><span class="k">Neue Voicemails</span><span class="v"><a href="/voicemail">{{ vm_new }}</a></span></div>
+</div>
+
+{% if st.last_apply and not st.last_apply.ok %}
+<div class="flash err">
+  <strong>Konfiguration wurde nicht vollständig übernommen:</strong>
+  <ul>{% for e in st.last_apply.errors %}<li>{{ e }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% if missing %}<p class="flash warn">Ansagen ohne Audiodatei: {{ missing|join(', ') }}. Sie werden übersprungen (bei der Handy-Bestätigung ertönt ein Piepton).</p>{% endif %}
+{% if draft_dirty and user.role == 'admin' %}<p class="flash warn">Der Anrufablauf hat unveröffentlichte Änderungen. <a href="/flow">Zum Ablauf</a></p>{% endif %}
+
+{% if ai_live %}
+<section class="card">
+  <h2>Aktuelle KI-Aufnahmen (letzte 15 Minuten)</h2>
+  {% for ai in ai_live %}
+    <div class="ai-live">
+      <p><strong>{{ ai.caller or 'unbekannt' }}</strong> · {{ ai.updated|dt }} · <a href="/calls/{{ ai.linkedid }}">Anruf ansehen</a></p>
+      {% set show_turns = False %}
+      {% include "_ai_log.html" %}
+    </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Agenten: an- und abmelden</h2>
+  <table>
+    <thead><tr><th>Name</th><th>Tischtelefon</th><th>Mobil</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+    {% for a in agents %}
+      <tr>
+        <td>{{ a.name }}</td><td>{{ a.ext or '–' }}</td><td>{{ a.mobile or '–' }}</td>
+        <td>{% if a.active %}<span class="pill good">angemeldet</span>{% else %}<span class="pill">abgemeldet</span>{% endif %}</td>
+        <td>
+          <form method="post" action="/agents/toggle" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ a.id }}">
+            <input type="hidden" name="back" value="home">
+            <button>{% if a.active %}Abmelden{% else %}Anmelden{% endif %}</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}<tr><td colspan="5" class="muted">Noch keine Agenten angelegt.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>Letzte Anrufe</h2>
+  {% include "_calls_table.html" %}
+  <p><a href="/calls">Alle Anrufe</a></p>
+</section>
+{% endblock %}

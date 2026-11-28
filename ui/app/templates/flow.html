@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Anrufablauf{% endblock %}
+{% block head %}{% if editor %}<script src="/static/editor.js" defer></script>{% endif %}{% endblock %}
+{% block content %}
+<div class="row between">
+  <h1>Anrufablauf</h1>
+  <div class="tabs">
+    <a href="/flow" class="{% if view != 'published' %}active{% endif %}">Editor (Entwurf)</a>
+    <a href="/flow?view=published" class="{% if view == 'published' %}active{% endif %}">Live · Version {{ version }}</a>
+  </div>
+</div>
+
+{% if editor %}
+<div class="toolbar">
+  <button type="button" id="ed-save">Entwurf speichern</button>
+  <button type="button" id="ed-fit">Einpassen</button>
+  <form method="post" action="/flow/publish" id="ed-publish" class="inline" data-confirm="Entwurf jetzt live schalten (Deploy)?">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="primary">Deploy</button>
+  </form>
+  <form method="post" action="/flow/discard" class="inline" data-confirm="Alle Änderungen seit dem letzten Deploy verwerfen?">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button>Entwurf verwerfen</button>
+  </form>
+  <span id="ed-status" class="muted" aria-live="polite">{% if dirty %}Entwurf weicht von Live ab.{% else %}Entwurf entspricht Live.{% endif %}</span>
+</div>
+{% if problem %}<p class="flash err">Noch nicht deploybar: {{ problem }}</p>{% endif %}
+
+<div class="editor">
+  <aside class="palette" aria-label="Knoten-Palette">
+    <h2>Knoten</h2>
+    {% set PAL = [
+      ("Eingang", ["did"]),
+      ("Ansagen & Eingaben", ["announcement", "ai_say", "menu", "record"]),
+      ("Logik", ["timecheck", "condition", "switch", "tag"]),
+      ("Verbinden", ["ringgroup", "dial_out", "voicemail", "hangup"]),
+      ("Angerufenen-Seite", ["connect", "reject"]),
+      ("KI", ["ai_intake", "ai_route", "ai_agent"]),
+    ] %}
+    {% for title, keys in PAL %}
+      <h3 class="pal-h">{{ title }}</h3>
+      {% for k in keys %}
+        {% if k == "did" %}
+        <div class="pal-item t-entry pal-entry" draggable="true" data-type="did" tabindex="0" role="button">Eingang (Nummer)</div>
+        {% else %}
+        <div class="pal-item t-{{ k }}" draggable="true" data-type="{{ k }}" tabindex="0" role="button">{{ NODE_TYPES[k] }}</div>
+        {% endif %}
+      {% endfor %}
+    {% endfor %}
+    <p class="muted small">Ziehen oder anklicken. Verbinden: vom Punkt rechts auf einen Knoten ziehen. Entf löscht die Auswahl. Mausrad zoomt, Hintergrund ziehen verschiebt.</p>
+  </aside>
+  <div class="canvas-wrap"><svg id="ed-canvas" class="graph editor-canvas" tabindex="0" aria-label="Arbeitsfläche"></svg></div>
+  <aside class="props" id="ed-props" aria-label="Eigenschaften"><p class="muted">Knoten auswählen, um ihn zu bearbeiten.</p></aside>
+</div>
+<script type="application/json" id="ed-data">{{ editor|tojson }}</script>
+<input type="hidden" id="ed-csrf" value="{{ csrf }}">
+{% else %}
+<p class="muted">Diese Version ist live. Zum Ändern den Editor öffnen und danach „Deploy“.</p>
+{% include "_graph.html" %}
+{% endif %}
+
+<section class="card">
+  <h2>Versionen</h2>
+  <table>
+    <thead><tr><th>Version</th><th>Deployt</th><th>Von</th><th></th></tr></thead>
+    <tbody>
+    {% for v in versions %}
+      <tr><td>{{ v.version }}{% if v.version == version %} <span class="pill good">live</span>{% endif %}</td><td>{{ v.ts|dt }}</td><td>{{ v.username }}</td>
+        <td><form method="post" action="/flow/restore" class="inline" data-confirm="Version {{ v.version }} in den Editor laden? Der aktuelle Entwurf wird ersetzt.">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ v.version }}">
+          <button>In Editor laden</button></form></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

@@ -1,0 +1,15 @@
+{# KI-Protokoll eines Anrufs. Erwartet: ai #}
+{% for e in ai.nodes %}
+<div class="ai-entry">
+  <h3>{{ e.label }} <span class="muted">· {{ NODE_TYPES.get(e.type, e.type) }} · {{ e.started|dt }}{% if e.result %} · Ergebnis: {{ e.result }}{% else %} · läuft{% endif %}</span></h3>
+  {% if e.fields %}
+  <dl class="kv">{% for k, v in e.fields.items() %}<dt>{{ k }}</dt><dd><strong>{{ v }}</strong></dd>{% endfor %}</dl>
+  {% endif %}
+  {% if e.tags %}<p>{% for t in e.tags %}<span class="tag">#{{ t }}</span>{% endfor %}</p>{% endif %}
+  {% if show_turns %}
+  <ol class="chat">
+    {% for t in e.turns %}<li class="{{ 'bot' if t.who == 'bot' else 'caller' }}"><span class="who">{{ 'KI' if t.who == 'bot' else 'Anrufer' }}</span> {{ t.text }}</li>{% endfor %}
+  </ol>
+  {% endif %}
+</div>
+{% endfor %}

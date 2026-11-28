@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}KI{% endblock %}
+{% block content %}
+<h1>KI-Anbindung</h1>
+<div class="tiles">
+  <div class="tile {% if st.enabled and not st.stale %}good{% else %}bad{% endif %}">
+    <span class="k">KI-Dienst</span>
+    <span class="v">{% if st.stale %}läuft nicht{% elif st.enabled %}aktiv{% else %}nicht eingerichtet{% endif %}</span>
+  </div>
+  <div class="tile"><span class="k">Laufende KI-Gespräche</span><span class="v">{{ st.active if st.active is not none else '–' }}</span></div>
+  <div class="tile"><span class="k">KI-Gespräche seit Start</span><span class="v">{{ st.calls_total if st.calls_total is not none else '–' }}</span></div>
+</div>
+{% if st.config_error %}<p class="flash err">Konfigurationsfehler: {{ st.config_error }}</p>{% endif %}
+{% if st.last_error %}<p class="flash warn">Letzter Fehler: {{ st.last_error }}</p>{% endif %}
+
+<section class="card">
+  <h2>Endpunkte (OpenAI-kompatibel)</h2>
+  <table>
+    <thead><tr><th>Funktion</th><th>Server</th><th>Modell</th></tr></thead>
+    <tbody>
+      {% for kind, label in [('CHAT', 'Sprachmodell'), ('STT', 'Spracherkennung'), ('TTS', 'Sprachausgabe')] %}
+      {% set ep = (st.endpoints or {}).get(kind) %}
+      <tr><td>{{ label }}</td><td>{{ ep.host if ep else '–' }}</td><td>{{ ep.model if ep else 'nicht eingerichtet' }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted">Server, Modelle und API-Schlüssel stehen aus Sicherheitsgründen nur in <code>/etc/voicepath/ai.env</code> im Container und sind hier nicht änderbar. Lokale Modelle (z.&nbsp;B. Ollama, faster-whisper, Piper) und Cloud-Anbieter werden gleich angesprochen. Danach: <code>systemctl restart voicepath-ai</code>.</p>
+</section>
+
+<section class="card">
+  <h2>Einstellungen</h2>
+  <form method="post" action="/ai" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>KI-Hinweis zu Beginn jedes KI-Gesprächs (Pflicht nach KI-Verordnung)
+      <input name="ai_disclosure" required maxlength="300" value="{{ vals.ai_disclosure }}">
+    </label>
+    <label class="check"><input type="checkbox" name="ai_vm_enabled" value="1" {% if vals.ai_vm_enabled == '1' %}checked{% endif %}> Voicemails automatisch transkribieren, zusammenfassen und taggen</label>
+    <label>Erlaubte Tags für Voicemails (Komma-getrennt, nur a–z und 0–9)
+      <input name="ai_vm_tags" maxlength="600" value="{{ vals.ai_vm_tags }}" placeholder="panne, unfall, rueckruf, rechnung">
+    </label>
+    <label>Zusätzliche Anweisungen für die Voicemail-Auswertung
+      <textarea name="ai_vm_instructions" rows="4" maxlength="2000">{{ vals.ai_vm_instructions }}</textarea>
+    </label>
+    <div><button class="primary">Speichern</button></div>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Datenschutz</h2>
+  <ul>
+    <li>Bei einem Cloud-Anbieter gehen Sprache und Inhalte der Anrufer an diesen Anbieter. Dafür ist ein Vertrag zur Auftragsverarbeitung nötig, und der Hinweis in der Datenschutzerklärung muss angepasst werden.</li>
+    <li>Gespräche mit menschlichen Agenten werden nicht aufgezeichnet. Ausgewertet werden nur KI-Gespräche und Voicemails.</li>
+    <li>KI-Protokolle werden nach der eingestellten Frist automatisch gelöscht (Standard 90 Tage, <code>AI_RETENTION_DAYS</code>).</li>
+  </ul>
+</section>
+{% endblock %}

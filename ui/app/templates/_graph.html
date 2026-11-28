@@ -1,0 +1,26 @@
+{# Anrufablauf als SVG (nur Ansicht). Erwartet: graph #}
+<div class="graph-wrap">
+<svg class="graph" viewBox="0 0 {{ graph.width }} {{ graph.height }}" width="{{ graph.width }}" height="{{ graph.height }}" role="img" aria-label="Anrufablauf">
+  {% for e in graph.edges %}
+    <path d="{{ e.d }}" class="edge{% if e.taken %} hot{% endif %}{% if e.end %} end{% endif %}{% if e.callee %} callee{% endif %}"></path>
+  {% endfor %}
+  {% for x in graph.ends %}
+    <circle cx="{{ x.x }}" cy="{{ x.y }}" r="5" class="end-dot{% if x.fallback %} fb{% endif %}"></circle>
+    <text x="{{ x.x + 9 }}" y="{{ x.y + 4 }}" class="end-label{% if x.fallback %} fb{% endif %}">{{ x.text }}</text>
+  {% endfor %}
+  {% for n in graph.nodes %}
+    <g class="node t-{{ n.type }}{% if n.visited %} visited{% endif %}">
+      <rect x="{{ n.x }}" y="{{ n.y }}" width="{{ n.w }}" height="{{ n.h }}" rx="8"></rect>
+      <text x="{{ n.x + 12 }}" y="{{ n.y + 18 }}" class="n-type">{{ n.type_label }}</text>
+      <text x="{{ n.x + 12 }}" y="{{ n.y + 37 }}" class="n-title">{{ n.title }}</text>
+      <text x="{{ n.x + 12 }}" y="{{ n.y + 54 }}" class="n-sum">{{ n.summary }}</text>
+      {% if n.type != 'entry' %}<circle cx="{{ n.x }}" cy="{{ n.y + n.h / 2 }}" r="5" class="port in"></circle>{% endif %}
+      {% for p in n.ports %}<circle cx="{{ n.x + n.w }}" cy="{{ p.y }}" r="5" class="port out"></circle>{% endfor %}
+      {% if n.type == 'entry' %}<circle cx="{{ n.x + n.w }}" cy="{{ n.y + n.h / 2 }}" r="5" class="port out"></circle>{% endif %}
+    </g>
+  {% endfor %}
+  {% for e in graph.edges %}
+    {% if e.label %}<text x="{{ e.lx }}" y="{{ e.ly }}" class="edge-label{% if e.taken %} hot{% endif %}">{{ e.label }}</text>{% endif %}
+  {% endfor %}
+</svg>
+</div>
