@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Rufnummern-Listen{% endblock %}
+{% macro numbers_text(rows) -%}
+{% for e in rows %}{{ e.number }}{% if e.note %} {{ e.note }}{% endif %}
+{% endfor %}
+{%- endmacro %}
+{% block content %}
+<h1>Rufnummern-Listen</h1>
+<p class="muted">Listen bekannter Anrufer, z. B. „Auftragssysteme“ oder „Stammkunden“. In der Weiche und in der Bedingung prüft die Regel „Anrufer steht auf Rufnummern-Liste“, ob die Nummer des Anrufers enthalten ist. Änderungen an einer Liste gelten nach wenigen Sekunden, ohne dass der Ablauf neu veröffentlicht werden muss.</p>
+<p class="muted small">Eine Nummer pro Zeile, dahinter optional eine Notiz, z. B. <code>030 1234567 Auftragssystem ADAC</code>. Jede Schreibweise geht (<code>030…</code>, <code>0049…</code>, <code>+49…</code>), gespeichert wird <code>+4930…</code>. Es zählt nur die ganze Nummer; für Vorwahlen gibt es die Regel „Anrufernummer beginnt mit“. Anonyme Anrufer stehen nie auf einer Liste. Höchstens {{ limit }} Nummern je Liste.</p>
+{% for l in lists %}
+{% set rows = entries.get(l.id, []) %}
+{% set mine = draft and draft.id == l.id %}
+<section class="card">
+  <form method="post" action="/lists/save" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ l.id }}">
+    <label>Name <input name="name" value="{{ draft.name if mine else l.name }}" required maxlength="40"></label>
+    <label>Rufnummern ({{ rows|length }})
+      <textarea name="numbers" rows="{{ [[rows|length + 2, 4]|max, 16]|min }}" spellcheck="false" autocomplete="off">{{ draft.numbers if mine else numbers_text(rows) }}</textarea>
+    </label>
+    <div><button class="primary">Speichern</button></div>
+  </form>
+  <form method="post" action="/lists/delete" class="inline" data-confirm="Liste {{ l.name }} löschen?">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ l.id }}">
+    <button class="danger">Liste löschen</button>
+  </form>
+</section>
+{% endfor %}
+<section class="card">
+  <h2>Neue Liste</h2>
+  {% set fresh = draft and draft.id is none %}
+  <form method="post" action="/lists/save" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Name <input name="name" required maxlength="40" placeholder="z. B. Auftragssysteme" value="{{ draft.name if fresh else '' }}"></label>
+    <label>Rufnummern
+      <textarea name="numbers" rows="4" spellcheck="false" autocomplete="off" placeholder="030 1234567 Auftragssystem ADAC&#10;+49171 2345678 Stammkunde Meier">{{ draft.numbers if fresh else '' }}</textarea>
+    </label>
+    <div><button class="primary">Anlegen</button></div>
+  </form>
+</section>
+{% endblock %}

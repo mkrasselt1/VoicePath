@@ -94,8 +94,11 @@ DEMO_FLOW = {
          "ring_time": 30, "rounds": 3, "between_prompt": "bitte-warten", "next": "n7"},
         {"id": "n8", "type": "switch", "label": "Wer ruft an?", "x": 290, "y": 520,
          "rules": [{"label": "Anonym", "kind": "anonymous", "negate": False},
+                   {"label": "Auftragssystem", "kind": "caller_list", "list": 1, "negate": False},
                    {"label": "Mobilfunk", "kind": "caller_prefix", "prefixes": ["+4915", "+4916", "+4917"], "negate": False}],
-         "out": {"r1": "n3", "r2": "n9", "else": "n3"}},
+         "out": {"r1": "n3", "r2": "n14", "r3": "n9", "else": "n3"}},
+        {"id": "n14", "type": "record", "label": "Auftrag aufnehmen", "x": 550, "y": 760, "mode": "message",
+         "prompt": "", "max_seconds": 600, "silence": 0, "next": ""},
         {"id": "n9", "type": "dial_out", "label": "Werkstatt anrufen", "x": 550, "y": 520, "destination": 1,
          "cli": "caller", "ring_time": 30, "callee": "n10", "next": "n3"},
         {"id": "n10", "type": "ai_say", "label": "Hinweis an Werkstatt", "x": 830, "y": 560, "tags": [],
@@ -139,6 +142,10 @@ def seed(data):
         c.execute("UPDATE groups SET name='Disposition' WHERE id=1")
         c.execute("INSERT INTO destinations(id,name,number) VALUES(1,'Partnerwerkstatt Müller','0301234567')")
         c.execute("INSERT INTO groups(id,name) VALUES(2,'Bereitschaft Nacht')")
+        c.execute("INSERT INTO number_lists(id,name) VALUES(1,'Auftragssysteme'),(2,'Stammkunden')")
+        c.executemany("INSERT INTO number_list_entries(list_id,number,note) VALUES(?,?,?)",
+                      [(1, "+4930555100", "Auftragssystem ADAC"), (1, "+4989555200", "Auftragssystem Versicherung"),
+                       (2, "+491701112233", "Autohaus Schmidt")])
         for g, a in [(1, 1), (1, 2), (1, 3), (2, 2), (2, 3), (2, 4)]:
             c.execute("INSERT INTO group_members(group_id,agent_id) VALUES(?,?)", (g, a))
         c.execute("INSERT INTO flow_versions(version,ts,username,json) VALUES(2,?,?,?)",

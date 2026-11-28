@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import secrets
 import time
 from contextlib import asynccontextmanager, closing
@@ -179,6 +180,23 @@ def publish(c):
 
 def dest_ids(c):
     return {r["id"] for r in c.execute("SELECT id FROM destinations")}
+
+
+def list_ids(c):
+    return {r["id"] for r in c.execute("SELECT id FROM number_lists")}
+
+
+def list_names(c):
+    return {r["id"]: r["name"] for r in c.execute("SELECT id,name FROM number_lists")}
+
+
+def flow_uses_list(flow, lid):
+    """True, wenn eine Bedingung oder eine Regel einer Weiche die Liste benutzt."""
+    for n in flow.get("nodes", []):
+        tests = [n] + [r for r in n.get("rules", []) if isinstance(r, dict)] if n.get("type") == "switch" else [n]
+        if any(t.get("kind") == "caller_list" and t.get("list") == lid for t in tests):
+            return True
+    return False
 
 
 def lookups(c):
@@ -503,6 +521,96 @@ async def destinations_delete(request: Request):
         raise Redirect("/destinations?ok=deleted")
 
 
+# ---------------------------------------------------------------- Rufnummern-Listen
+LIST_LINE = re.compile(r"([+0-9][0-9 /().\-]*)(.*)")
+LIST_MAX_TEXT = 200_000
+
+
+def parse_numbers(text):
+    """Eine Nummer pro Zeile, dahinter optional eine Notiz. Gibt (Einträge, ungültige Zeilen) zurück."""
+    entries, bad = {}, []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = LIST_LINE.fullmatch(line)
+        num = S.normalize_caller(m.group(1)) if m else None
+        if not num:
+            bad.append(line[:60])
+            continue
+        note = re.sub(r"[\x00-\x1f\x7f]", "", m.group(2)).strip(" \t-–,;:")[:60]
+        entries.setdefault(num, note)
+    return entries, bad
+
+
+def lists_page_ctx(c):
+    lists = c.execute("SELECT * FROM number_lists ORDER BY name").fetchall()
+    entries = {}
+    for r in c.execute("SELECT * FROM number_list_entries ORDER BY number"):
+        entries.setdefault(r["list_id"], []).append(r)
+    return dict(lists=lists, entries=entries, limit=S.LIMITS["list_numbers"])
+
+
+@app.get("/lists")
+def lists_page(request: Request):
+    with closing(db.connect()) as c:
+        s = current(request, c, role="admin")
+        return render(request, "lists.html", s, **lists_page_ctx(c))
+
+
+@app.post("/lists/save")
+async def lists_save(request: Request):
+    with closing(db.connect()) as c:
+        s, form = await post_form(request, c, role="admin")
+        name = fs(form, "name", 40)
+        raw = form.get("numbers", "")
+        raw = raw if isinstance(raw, str) else ""
+        lid = fs(form, "id", 10)
+        lid = int(lid) if lid.isdigit() else None
+        if not S.RE_NAME.fullmatch(name) or c.execute(
+                "SELECT 1 FROM number_lists WHERE name=? AND id IS NOT ?", (name, lid)).fetchone():
+            raise Redirect("/lists?err=name")
+        if lid is not None and not c.execute("SELECT 1 FROM number_lists WHERE id=?", (lid,)).fetchone():
+            raise Redirect("/lists")
+        entries, bad = parse_numbers(raw[:LIST_MAX_TEXT])
+        problem = None
+        if len(raw) > LIST_MAX_TEXT or len(entries) > S.LIMITS["list_numbers"]:
+            problem = f"Liste „{name}“ nicht gespeichert: höchstens {S.LIMITS['list_numbers']} Nummern je Liste."
+        elif bad:
+            problem = (f"Liste „{name}“ nicht gespeichert: {len(bad)} Zeile(n) sind keine gültige Rufnummer: "
+                       + "; ".join(bad[:5]) + (" …" if len(bad) > 5 else ""))
+        if problem:
+            return render(request, "lists.html", s, status_code=400, error=problem,
+                          draft={"id": lid, "name": name, "numbers": raw[:LIST_MAX_TEXT]}, **lists_page_ctx(c))
+        if lid is None:
+            lid = c.execute("INSERT INTO number_lists(name) VALUES(?)", (name,)).lastrowid
+        else:
+            c.execute("UPDATE number_lists SET name=? WHERE id=?", (name, lid))
+        c.execute("DELETE FROM number_list_entries WHERE list_id=?", (lid,))
+        c.executemany("INSERT INTO number_list_entries(list_id,number,note) VALUES(?,?,?)",
+                      [(lid, n, note) for n, note in sorted(entries.items())])
+        publish(c)
+        audit(c, request, s["username"], "liste_gespeichert", f"{name}: {len(entries)} Nummern")
+        raise Redirect("/lists?ok=saved")
+
+
+@app.post("/lists/delete")
+async def lists_delete(request: Request):
+    with closing(db.connect()) as c:
+        s, form = await post_form(request, c, role="admin")
+        lid = fs(form, "id", 10)
+        if not lid.isdigit():
+            raise Redirect("/lists")
+        lid = int(lid)
+        if any(flow_uses_list(f, lid) for f in (get_draft(c), bridge.published_flow(c)[1])):
+            raise Redirect("/lists?err=inuse")
+        row = c.execute("SELECT name FROM number_lists WHERE id=?", (lid,)).fetchone()
+        c.execute("DELETE FROM number_lists WHERE id=?", (lid,))
+        publish(c)
+        audit(c, request, s["username"], "liste_geloescht", row["name"] if row else lid)
+        raise Redirect("/lists?ok=deleted")
+
+
 # ---------------------------------------------------------------- Anrufablauf (Graph)
 def get_draft(c):
     raw = db.get_setting(c, "flow_draft")
@@ -533,6 +641,8 @@ def editor_data(c, flow, s):
         "cliModes": S.CLI_MODES,
         "destinations": [{"id": r["id"], "name": r["name"], "number": r["number"]}
                          for r in c.execute("SELECT * FROM destinations ORDER BY name")],
+        "lists": [{"id": r["id"], "name": r["name"]}
+                  for r in c.execute("SELECT id,name FROM number_lists ORDER BY name")],
         "recordModes": S.RECORD_MODES,
         "days": [[d, S.DAY_LABELS[d]] for d in S.DAYS],
         "geo": {"nodeW": flowgraph.NODE_W, "portGap": flowgraph.PORT_GAP,
@@ -549,13 +659,13 @@ def flow_page(request: Request):
         view = request.query_params.get("view", "draft")
         problem = None
         try:
-            S.validate_flow(get_draft(c), set(prompts), set(groups), dest_ids(c))
+            S.validate_flow(get_draft(c), set(prompts), set(groups), dest_ids(c), list_ids(c))
         except S.Invalid as e:
             problem = str(e)
         versions = c.execute("SELECT version, ts, username FROM flow_versions ORDER BY version DESC LIMIT 20").fetchall()
         ctx = dict(view=view, version=version, dirty=draft_dirty(c), problem=problem, versions=versions)
         if view == "published":
-            ctx["graph"] = flowgraph.layout(published, groups, prompts)
+            ctx["graph"] = flowgraph.layout(published, groups, prompts, lists=list_names(c))
         else:
             ctx["editor"] = editor_data(c, get_draft(c), s)
         return render(request, "flow.html", s, **ctx)
@@ -580,7 +690,7 @@ async def flow_save(request: Request):
             body = await request.json()
             _, groups, prompts = lookups(c)
             S.need(isinstance(body, dict), "Ungültige Anfrage")
-            clean = S.validate_flow(body.get("flow"), set(prompts), set(groups), dest_ids(c))
+            clean = S.validate_flow(body.get("flow"), set(prompts), set(groups), dest_ids(c), list_ids(c))
         except (ValueError, RecursionError) as e:
             msg = str(e) if isinstance(e, S.Invalid) else "Ungültige Daten"
             return JSONResponse({"ok": False, "error": msg}, status_code=400)
@@ -596,7 +706,7 @@ async def flow_publish(request: Request):
         _, groups, prompts = lookups(c)
         flow = get_draft(c)
         try:
-            clean = S.validate_flow(flow, set(prompts), set(groups), dest_ids(c))
+            clean = S.validate_flow(flow, set(prompts), set(groups), dest_ids(c), list_ids(c))
             S.need(clean["entry"] or any(d["next"] for d in clean["dids"]), "Bitte einen Eingang mit einem Knoten verbinden.")
             version = bridge.published_flow(c)[0] + 1
             S.validate_config(bridge.build_config(c, clean, version))
@@ -908,7 +1018,7 @@ def call_page(request: Request, lid: str):
         if flow and summ["path"]:
             entry = "entry" if summ["entry"] == "default" else summ["entry"]
             graph = flowgraph.layout(flow, groups, prompts, visited=set(summ["path"]) | {entry},
-                                     taken=flowgraph.path_edges(summ["path"], entry))
+                                     taken=flowgraph.path_edges(summ["path"], entry), lists=list_names(c))
         recs = bridge.recordings(lid)
         for r in recs:
             r["label"] = labels.get(r["node"], r["node"]) if flow else r["node"]

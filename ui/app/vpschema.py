@@ -28,6 +28,7 @@ RE_TIME = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 RE_USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]{2,31}")
 RE_TAG = re.compile(r"[a-z0-9]{1,24}")
 RE_PREFIX = re.compile(r"\+[0-9]{2,15}")
+RE_CALLER = re.compile(r"\+[0-9]{6,15}")  # Eintrag einer Rufnummern-Liste (E.164, wie VP_CID_SHOW)
 RE_DID = re.compile(r"\+?[0-9]{1,16}")  # angerufene Nummer: +4930123456, 030123456 oder Durchwahl
 RE_DID_ID = re.compile(r"e[0-9]{1,3}")
 RE_TEXT = re.compile(r"[^\x00-\x08\x0b-\x1f\x7f]{1,4000}")  # Freitext für die KI, nie in Asterisk-Konfiguration
@@ -95,6 +96,7 @@ CONDITION_KINDS = {
     "tag": "Anruf hat Tag",
     "caller_prefix": "Anrufernummer beginnt mit",
     "anonymous": "Anrufer ist anonym (Nummer unterdrückt)",
+    "caller_list": "Anrufer steht auf Rufnummern-Liste",
     "group_available": "Rufgruppe hat angemeldete Agenten",
 }
 # Angerufenen-Seite eines Anrufs nach draußen: Diese Knoten laufen beim Angerufenen,
@@ -107,7 +109,8 @@ RECORD_MODES = {
     "message": "Anrufer spricht eine Nachricht, danach weiter im Ablauf",
 }
 
-LIMITS = {"dids": 20, "nodes": 200, "agents": 300, "phones": 200, "groups": 50, "rules": 14, "prompts": 200}
+LIMITS = {"dids": 20, "nodes": 200, "agents": 300, "phones": 200, "groups": 50, "rules": 14, "prompts": 200,
+          "lists": 50, "list_numbers": 2000}
 
 
 def as_int(v, lo, hi, what):
@@ -129,6 +132,17 @@ BLOCKED_PREFIXES = ("00", "0900", "0137", "0138", "0180", "0181", "019", "012", 
 
 def callable_number(s):
     return RE_MOBILE.fullmatch(s or "") is not None and not s.startswith(BLOCKED_PREFIXES)
+
+
+def normalize_caller(raw):
+    """Anrufernummer für Rufnummern-Listen: '030 123-45' / '0049…' / '+49…' -> '+4930…'.
+    Gleiche Regeln wie vp-normalize-cid in extensions.conf. Gibt None zurück, wenn ungültig."""
+    s = re.sub(r"[\s/().-]", "", raw or "")
+    if s.startswith("00"):
+        s = "+" + s[2:]
+    elif s.startswith("0"):
+        s = "+49" + s[1:]
+    return s if RE_CALLER.fullmatch(s) else None
 
 
 def normalize_mobile(raw):
@@ -180,7 +194,7 @@ def node_targets(node):
     return [(tgt, label) for _, label, tgt in node_ports(node)]
 
 
-def validate_test(n, lbl, groups):
+def validate_test(n, lbl, groups, lists=frozenset()):
     """Ein Test (Bedingung oder Regel einer Weiche): kind + Parameter + negate."""
     kind = n.get("kind")
     need(isinstance(kind, str) and kind in CONDITION_KINDS, f"{lbl}: Art der Bedingung fehlt")
@@ -196,10 +210,14 @@ def validate_test(n, lbl, groups):
         g = n.get("group")
         need(type(g) is int and g in groups, f"{lbl}: Rufgruppe fehlt oder existiert nicht")
         out["group"] = g
+    elif kind == "caller_list":
+        li = n.get("list")
+        need(type(li) is int and li in lists, f"{lbl}: Rufnummern-Liste fehlt oder existiert nicht")
+        out["list"] = li
     return out
 
 
-def validate_node(n, prompts, groups, dests=frozenset()):
+def validate_node(n, prompts, groups, dests=frozenset(), lists=frozenset()):
     need(isinstance(n, dict), "Knoten ungültig")
     out = {
         "id": as_str(n.get("id"), RE_NODE, "Knoten-ID"),
@@ -265,7 +283,7 @@ def validate_node(n, prompts, groups, dests=frozenset()):
         need(isinstance(tags, list) and 1 <= len(tags) <= 5, f"{lbl}: 1 bis 5 Tags nötig")
         out.update(tags=sorted({as_str(x, RE_TAG, f"{lbl}: Tag (nur a-z, 0-9)") for x in tags}), next=ref("next"))
     elif t == "condition":
-        out.update(validate_test(n, lbl, groups), match=ref("match"), nomatch=ref("nomatch"))
+        out.update(validate_test(n, lbl, groups, lists), match=ref("match"), nomatch=ref("nomatch"))
     elif t == "switch":
         rules = n.get("rules", [])
         need(isinstance(rules, list) and 1 <= len(rules) <= 12, f"{lbl}: 1 bis 12 Regeln nötig")
@@ -274,7 +292,7 @@ def validate_node(n, prompts, groups, dests=frozenset()):
             need(isinstance(r, dict), f"{lbl}: Regel ungültig")
             rl = as_str(r.get("label") or f"Regel {i + 1}", RE_LABEL, f"{lbl}: Name der Regel")
             need(len(rl) <= 30, f"{lbl}: Name der Regel zu lang")
-            clean.append({"label": rl, **validate_test(r, f"{lbl}/{rl}", groups)})
+            clean.append({"label": rl, **validate_test(r, f"{lbl}/{rl}", groups, lists)})
         o = n.get("out", {})
         need(isinstance(o, dict), f"{lbl}: Ausgänge ungültig")
         keys = [f"r{i + 1}" for i in range(len(clean))] + ["else"]
@@ -410,11 +428,11 @@ def flow_lanes(flow):
     return caller, callee
 
 
-def validate_flow(flow, prompts, groups, dests=frozenset()):
+def validate_flow(flow, prompts, groups, dests=frozenset(), lists=frozenset()):
     need(isinstance(flow, dict), "Ablauf ungültig")
     nodes = flow.get("nodes", [])
     need(isinstance(nodes, list) and len(nodes) <= LIMITS["nodes"], "Zu viele Knoten")
-    clean = [validate_node(n, prompts, groups, dests) for n in nodes]
+    clean = [validate_node(n, prompts, groups, dests, lists) for n in nodes]
     ids = [n["id"] for n in clean]
     need(len(set(ids)) == len(ids), "Doppelte Knoten-ID")
     idset = set(ids)
@@ -510,6 +528,20 @@ def validate_config(data):
         need(callable_number(num), f"{name}: Rufnummer ist gesperrt (Ausland/Sonderrufnummer)")
         dests.append({"id": did_, "name": name, "number": num})
 
+    lists_in = data.get("lists", [])
+    need(isinstance(lists_in, list) and len(lists_in) <= LIMITS["lists"], "Rufnummern-Listen ungültig")
+    lists, lids = [], set()
+    for li in lists_in:
+        need(isinstance(li, dict), "Rufnummern-Liste ungültig")
+        lid = as_int(li.get("id"), 1, 999999, "Listen-ID")
+        need(lid not in lids, "Listen-ID doppelt")
+        lids.add(lid)
+        name = as_str(li.get("name"), RE_NAME, "Liste: Name")
+        nums = li.get("numbers", [])
+        need(isinstance(nums, list) and len(nums) <= LIMITS["list_numbers"], f"{name}: zu viele Nummern")
+        lists.append({"id": lid, "name": name,
+                      "numbers": sorted({as_str(x, RE_CALLER, f"{name}: Rufnummer im Format +4930…") for x in nums})})
+
     ai_in = data.get("ai", {})
     need(isinstance(ai_in, dict), "KI-Einstellungen ungültig")
     vm_tags = ai_in.get("vm_tags", [])
@@ -536,5 +568,6 @@ def validate_config(data):
         "groups": groups,
         "prompts": prompts,
         "destinations": dests,
-        "flow": validate_flow(data.get("flow", {}), set(prompts), gids, dids_seen),
+        "lists": lists,
+        "flow": validate_flow(data.get("flow", {}), set(prompts), gids, dids_seen, lids),
     }

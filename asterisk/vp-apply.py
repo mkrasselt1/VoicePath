@@ -247,8 +247,19 @@ def _tests(ctx, rule, target):
         return [f' same => n,GotoIf($["${{VP_CID_SHOW:0:{len(p)}}}" = "{p}"]?{ctx},{target},1)' for p in rule["prefixes"]]
     if k == "anonymous":
         return [f' same => n,GotoIf($["${{VP_CID_SHOW}}" = "anonym"]?{ctx},{target},1)']
+    if k == "caller_list":
+        # Liste = eigener Kontext mit einer Extension je Nummer (lists.conf). "anonym" ist nie enthalten.
+        return [f' same => n,GotoIf(${{DIALPLAN_EXISTS(vp-list-{rule["list"]},${{VP_CID_SHOW}},1)}}?{ctx},{target},1)']
     return [f" same => n,Gosub(vp-build,s,1({rule['group']}))",
             f' same => n,GotoIf($["${{VP_DIALSTR}}" != ""]?{ctx},{target},1)']
+
+
+def render_lists(lists):
+    """Rufnummern-Listen als Dialplan-Kontexte. Nummern sind von vpschema geprüft (+ und Ziffern)."""
+    L = ["; erzeugt von vp-apply.py – nicht von Hand ändern"]
+    for li in lists:
+        L += ["", f"[vp-list-{li['id']}]"] + [f"exten => {num},1,Return()" for num in li["numbers"]]
+    return "\n".join(L) + "\n"
 
 
 def _ctx(nid):
@@ -470,6 +481,7 @@ def apply(reload=True):
         changed |= write_if_changed(os.path.join(OUT, "phones.conf"), render_phones(cfg["phones"], lan))
         changed |= write_if_changed(os.path.join(OUT, "globals.conf"), render_globals(cfg))
         REC_RETENTION["days"] = cfg["settings"]["rec_retention_days"]
+        changed |= write_if_changed(os.path.join(OUT, "lists.conf"), render_lists(cfg["lists"]))
         changed |= write_if_changed(os.path.join(OUT, "flow.conf"), render_flow(cfg["flow"]))
         sync_prompts(cfg["prompts"], errors)
     if reload and changed:

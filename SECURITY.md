@@ -121,6 +121,18 @@ Hinweis zur Entwicklung: Ein Ersetzen per `sed` über die Shell ging beim Bau sc
 
 **Restrisiken:** Ob der Anbieter die angezeigte Nummer (CLIP no screening) annimmt, ist nicht prüfbar ohne echten Trunk. Die Angerufenen-Seite (Dial `U()`) ist nur im erzeugten Dialplan geprüft, nicht gegen ein echtes Asterisk.
 
+## Feature 9 – Rufnummern-Listen als Anruffilter
+
+| # | Angriffsweg | Risiko | Maßnahme |
+|---|---|---|---|
+| 1 | Listeneintrag als Dialplan-Code (`+49,1,System(…)`, Zeilenumbrüche, `_`-Muster) | hoch | Einträge nur `+` und ASCII-Ziffern (6–15), `fullmatch` in UI **und** Apply-Dienst. Jede Nummer wird nur ein Extension-Name in `[vp-list-<id>]`, Listen-ID ist eine geprüfte Zahl. Ein führendes `+` kann kein Muster (`_`) sein |
+| 2 | Notizen zu Nummern | niedrig | Bleiben in der UI-Datenbank und gehen nicht in `config.json`. Steuerzeichen werden entfernt, 60 Zeichen, Jinja-Autoescape |
+| 3 | Gefälschte Anrufernummer, um als „Auftragssystem“ zu gelten | mittel | Wie bei „Anrufernummer beginnt mit“: Die Liste dient nur dem Routing und ist keine Berechtigung. Was hinter dem Ausgang hängt (z. B. Aufnahme ohne Ansage), darf nichts freischalten. Anonyme Anrufer treffen nie (`anonym` ist keine Extension) |
+| 4 | Große Listen als DoS (Dialplan-Reload, Speicher) | niedrig | Höchstens 50 Listen mit je 2.000 Nummern, Text höchstens 200 KB. Nur Admins, jede Änderung im Protokoll |
+| 5 | Liste löschen, die der Ablauf noch braucht | niedrig | Löschen gesperrt, solange Entwurf oder veröffentlichter Ablauf sie benutzt. Fehlende Liste lässt Schema-Prüfung und Deploy scheitern, alte Konfiguration bleibt aktiv |
+
+**Restrisiko:** `DIALPLAN_EXISTS` mit Extensions, die mit `+` beginnen, ist nur im erzeugten Dialplan geprüft, nicht gegen ein echtes Asterisk.
+
 ## Restrisiken aus Feature 1–2
 - Die Datacenter-Firewall muss in Proxmox aktiv sein, sonst greifen die CT-Regeln nicht. Das Script warnt nur und schaltet sie nicht selbst ein, um den Host-Zugang nicht zu gefährden.
 - Das selbstsignierte Zertifikat verleitet zum Wegklicken von Warnungen (MITM im LAN). Besser: eigene CA oder das Zertifikat auf den Clients importieren.

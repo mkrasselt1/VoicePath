@@ -74,6 +74,10 @@ def build_config(c, flow=None, version=None):
         "prompts": [r["slug"] for r in c.execute("SELECT slug FROM prompts ORDER BY slug")],
         "destinations": [dict(id=r["id"], name=r["name"], number=r["number"])
                          for r in c.execute("SELECT * FROM destinations ORDER BY id")],
+        "lists": [dict(id=r["id"], name=r["name"],
+                       numbers=[e["number"] for e in c.execute(
+                           "SELECT number FROM number_list_entries WHERE list_id=? ORDER BY number", (r["id"],))])
+                  for r in c.execute("SELECT id,name FROM number_lists ORDER BY id")],
         "flow": flow,
     }
 

@@ -49,7 +49,7 @@ Konflikt mit T7 (keine zusätzlichen Cloud-Dienste): Die OpenAI-kompatible Schni
 | N1 | Mehrere Voicemail-Boxen, je Box festlegen, welche Benutzer sie sehen | offen |
 | N2 | Knoten „Anruf nach draußen“ an bekannte Ziele, wählbare angezeigte Nummer (CLIP no screening), **Angerufenen-Seite** mit eigenen Knoten vor dem Verbinden | umgesetzt (Ziele nach draußen, gestrichelte Angerufenen-Seite, Verbinden/Ablehnen) |
 | N2a | Knoten „Weiche“ mit mehreren Ausgängen | umgesetzt |
-| N2b | Automatische Auftragsanrufe von bekannten Nummern ohne Begrüßung bis zum Auflegen aufnehmen | umgesetzt (Aufnahme ohne Ansage, Stille 0) |
+| N2b | Automatische Auftragsanrufe von bekannten Nummern ohne Begrüßung bis zum Auflegen aufnehmen | umgesetzt (Aufnahme ohne Ansage, Stille 0; bekannte Nummern über Team → Rufnummern-Listen und die Regel „Anrufer steht auf Rufnummern-Liste“) |
 | N8 | Knoten „SMS senden“ und „E-Mail senden“ über konfigurierbare Endpunkte | offen |
 | N3 | Zwei eingehende Anrufe verbinden (Warteschleife parken, aus anderem Ablauf abholen) | offen |
 | N4 | Mehrere SIP-Anbieter/Trunks | offen |

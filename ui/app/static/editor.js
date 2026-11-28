@@ -47,6 +47,7 @@
   const isEntry = (id) => id === ENTRY || !!didById(id);
   const promptLabel = (s) => (D.prompts.find((p) => p.slug === s) || { label: s || "–" }).label;
   const groupName = (id) => (D.groups.find((g) => g.id === id) || { name: "?" }).name;
+  const listName = (id) => (D.lists.find((l) => l.id === id) || { name: "?" }).name;
   const short = (t, m = 28) => (t.length <= m ? t : t.slice(0, m - 1) + "…");
   const dayLabel = (d) => (D.days.find((x) => x[0] === d) || [d, d])[1];
 
@@ -146,6 +147,7 @@
         if (n.kind === "tag") return n.negate ? `hat #${n.tag || ""} nicht` : "hat #" + (n.tag || "");
         if (n.kind === "caller_prefix") return "Nummer " + neg + (n.prefixes || []).join(", ");
         if (n.kind === "anonymous") return "Anrufer " + neg + "anonym";
+        if (n.kind === "caller_list") return neg + "auf Liste " + listName(n.list);
         return groupName(n.group) + " " + neg + "besetzt?";
       }
       case "switch": return (n.rules || []).map((r) => r.label).join(" · ");
@@ -473,6 +475,11 @@
   }
   const promptOptions = (optional) => (optional ? [["", "– keine –"]] : []).concat(D.prompts.map((p) => [p.slug, p.label]));
   const groupOptions = () => D.groups.map((g) => [g.id, g.name]);
+  // Auswahl der Rufnummern-Liste (Bedingung und Regel der Weiche); ohne Listen ein Hinweis
+  function listSelect(n) {
+    if (!D.lists.length) return [h("p", { class: "flash warn" }, "Noch keine Rufnummern-Listen: erst unter Team → Rufnummern-Listen anlegen.")];
+    return [select(n, "list", "Rufnummern-Liste", D.lists.map((l) => [l.id, l.name]), true)];
+  }
   function listInput(n, key, label, re, hint) {
     const i = h("input", { value: (n[key] || []).join(", ") });
     const warn = h("small", { class: "status-err" });
@@ -589,11 +596,13 @@
           if (n.kind === "tag" && !n.tag) n.tag = "wichtig";
           if (n.kind === "caller_prefix" && !n.prefixes) n.prefixes = ["+49"];
           if (n.kind === "group_available" && !n.group && D.groups.length) n.group = D.groups[0].id;
+          if (n.kind === "caller_list" && !n.list) n.list = D.lists.length ? D.lists[0].id : 0;
           render(); showProps();
         }));
         if (n.kind === "tag") props.append(listInputSingle(n));
         else if (n.kind === "caller_prefix") props.append(listInput(n, "prefixes", "Vorwahlen (Komma-getrennt)", RE_PREFIX, "z. B. +49171, +4930"));
         else if (n.kind === "group_available") props.append(select(n, "group", "Rufgruppe", groupOptions(), true));
+        else if (n.kind === "caller_list") props.append(...listSelect(n));
         {
           const cb = h("input", { type: "checkbox", checked: !!n.negate });
           cb.addEventListener("change", () => { n.negate = cb.checked; markDirty(); render(); });
@@ -674,16 +683,18 @@
       }
       kind.addEventListener("change", () => {
         r.kind = kind.value;
-        delete r.tag; delete r.prefixes; delete r.group;
+        delete r.tag; delete r.prefixes; delete r.group; delete r.list;
         if (r.kind === "tag") r.tag = "wichtig";
         if (r.kind === "caller_prefix") r.prefixes = ["+49"];
         if (r.kind === "group_available") r.group = D.groups.length ? D.groups[0].id : 0;
+        if (r.kind === "caller_list") r.list = D.lists.length ? D.lists[0].id : 0;
         markDirty(); render(); showProps();
       });
       row.append(field("Name", name), field("Art", kind));
       if (r.kind === "tag") row.append(listInputSingle(r));
       else if (r.kind === "caller_prefix") row.append(listInput(r, "prefixes", "Vorwahlen (Komma-getrennt)", RE_PREFIX, "z. B. +49171, +4930"));
       else if (r.kind === "group_available") row.append(select(r, "group", "Rufgruppe", groupOptions(), true));
+      else if (r.kind === "caller_list") row.append(...listSelect(r));
       const neg = h("input", { type: "checkbox", checked: !!r.negate });
       neg.addEventListener("change", () => { r.negate = neg.checked; markDirty(); render(); });
       row.append(h("label", { class: "check" }, neg, "umkehren („nicht …“)"));

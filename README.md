@@ -58,7 +58,7 @@ Konsole: `pct enter <CTID>`. SSH ist abgeschaltet.
 4. **Ansagen:** Begrüßung, Wartehinweis, Voicemail-Hinweis und die **Handy-Bestätigung** („Hotline-Anruf, bitte 1 drücken“) hochladen. Jedes Audioformat geht, der Browser wandelt in Telefonqualität um.
 5. **Anrufablauf (Editor wie Node-RED):** Knoten aus der Palette auf die Fläche ziehen, vom Punkt rechts eine Linie auf den nächsten Knoten ziehen, rechts die Eigenschaften einstellen. **Entwurf speichern**, dann **Deploy**. Alte Versionen lassen sich wieder laden.
    **Mehrere Rufnummern:** „Eingang (Nummer)“ aus der Palette ziehen, die angerufene Nummer eintragen (`+4930…`, `030…` oder `0049…`, alle Schreibweisen werden erkannt) und mit dem ersten Knoten verbinden. So bekommt z. B. die Pannenhotline einen anderen Ablauf als das Büro. Anrufe auf Nummern ohne eigenen Eingang starten bei „Alle anderen Nummern“. Die Nummern müssen beim Anbieter auf denselben Trunk geschaltet sein.
-   Knoten: Ansage, Rufgruppe, Zeitsteuerung, Tastenauswahl, Tag setzen, Bedingung (Tag vorhanden / Nummer beginnt mit / Gruppe besetzt), KI-Aufnahme, KI-Entscheidung, KI-Gespräch, Voicemail, Auflegen. Ein offener Ausgang bedeutet Auflegen, außer bei KI-Knoten: Dort führt er zum **Mensch-Fallback** (im Editor orange markiert).
+   Knoten: Ansage, Rufgruppe, Zeitsteuerung, Tastenauswahl, Tag setzen, Bedingung (Tag vorhanden / Nummer beginnt mit / Anrufer anonym / auf Rufnummern-Liste / Gruppe besetzt), KI-Aufnahme, KI-Entscheidung, KI-Gespräch, Voicemail, Auflegen. Ein offener Ausgang bedeutet Auflegen, außer bei KI-Knoten: Dort führt er zum **Mensch-Fallback** (im Editor orange markiert).
 6. **Anrufe:** Jeder Anruf mit Zeitverlauf (wer klingelte, wer nahm ab, wessen Mailbox ging ran), dem hervorgehobenen Weg im Graph, den Tags und gegebenenfalls dem KI-Gespräch. Über die Tags lässt sich filtern.
 
 ## Ansagen
@@ -68,7 +68,12 @@ Unter **Ablauf → Ansagen** gibt es drei Wege zu einer Ansage:
 - **Text sprechen lassen (KI):** Text eingeben, „Erzeugen“, anhören, übernehmen. Braucht `AI_TTS_*` in `ai.env`. Die UI kennt weder Endpunkt noch Schlüssel, sie gibt nur den Text an den KI-Dienst.
 
 ## Weiche
-Mehrere Regeln, je Regel ein Ausgang, dazu „sonst“. Die erste zutreffende Regel gewinnt. Regeln: Tag vorhanden, Anrufernummer beginnt mit, Anrufer anonym, Rufgruppe hat angemeldete Agenten; jede Regel lässt sich umkehren.
+Mehrere Regeln, je Regel ein Ausgang, dazu „sonst“. Die erste zutreffende Regel gewinnt. Regeln: Tag vorhanden, Anrufernummer beginnt mit, Anrufer anonym, Anrufer steht auf Rufnummern-Liste, Rufgruppe hat angemeldete Agenten; jede Regel lässt sich umkehren.
+
+Beispiel direkt hinter dem Eingang: Regel 1 „Anonym“ → Ausgang 1, Regel 2 „Auftragssystem“ (Liste „Auftragssysteme“) → Ausgang 2, z. B. Aufnahme ohne Ansage bis zum Auflegen, sonst normaler Ablauf.
+
+## Rufnummern-Listen
+Unter **Team → Rufnummern-Listen** legt ein Admin Listen bekannter Anrufer an, z. B. „Auftragssysteme“ oder „Stammkunden“. Eine Nummer pro Zeile, dahinter optional eine Notiz; jede Schreibweise wird zu `+49…` umgewandelt, ungültige Zeilen werden angezeigt und nichts wird gespeichert. Es zählt nur die ganze Nummer. Änderungen gelten nach wenigen Sekunden, ohne neues Deploy. Eine Liste, die der Ablauf benutzt, lässt sich nicht löschen. Höchstens 50 Listen mit je 2.000 Nummern.
 
 ## Anruf nach draußen und die Angerufenen-Seite
 - **Ziele:** Unter **Ablauf → Ziele nach draußen** legt ein Admin die erlaubten Nummern an. Erlaubt sind nur deutsche Festnetz- und Mobilnummern, Ausland und Sonderrufnummern sind gesperrt. Der Knoten kann nur diese Ziele anrufen.

@@ -53,7 +53,8 @@ def ensure_positions(flow):
     return flow
 
 
-def _summary(n, groups, prompts):
+def _summary(n, groups, prompts, lists=None):
+    lists = lists or {}
     t = n["type"]
     if t == "announcement":
         return prompts.get(n.get("prompt", ""), n.get("prompt", ""))
@@ -79,6 +80,8 @@ def _summary(n, groups, prompts):
             return f"Nummer {neg}" + ", ".join(n.get("prefixes", []))
         if k == "anonymous":
             return f"Anrufer {neg}anonym"
+        if k == "caller_list":
+            return f"{neg}auf Liste {lists.get(n.get('list'), '?')}"
         return f"{groups.get(n.get('group'), '?')} {neg}besetzt?"
     if t == "switch":
         return " · ".join(r.get("label", "") for r in n.get("rules", []))
@@ -114,7 +117,7 @@ def _wire(px, py, tx, ty):
     return f"M{px:.0f},{py:.0f} C{px + dx:.0f},{py:.0f} {tx - dx:.0f},{ty:.0f} {tx:.0f},{ty:.0f}"
 
 
-def layout(flow, groups=None, prompts=None, visited=None, taken=None):
+def layout(flow, groups=None, prompts=None, visited=None, taken=None, lists=None):
     groups, prompts = groups or {}, prompts or {}
     visited, taken = visited or set(), taken or set()
     flow = ensure_positions({**flow, "nodes": [dict(n) for n in flow.get("nodes", [])]})
@@ -142,7 +145,7 @@ def layout(flow, groups=None, prompts=None, visited=None, taken=None):
             "id": n["id"], "x": n["x"], "y": n["y"], "w": NODE_W, "h": h,
             "type": n["type"] + (" lane-callee" if n["id"] in callee else ""),
             "type_label": S.NODE_TYPES.get(n["type"], n["type"]), "title": _short(n.get("label", n["id"])),
-            "summary": _short(_summary(n, groups, prompts), 32), "visited": n["id"] in visited,
+            "summary": _short(_summary(n, groups, prompts, lists), 32), "visited": n["id"] in visited,
             "ports": [{"y": port_y(n["y"], h, i, len(ports)), "label": lbl} for i, (_, lbl, _) in enumerate(ports)],
             "link": "/flow",
         })
