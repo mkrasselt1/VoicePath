@@ -180,6 +180,8 @@ textarea { font: inherit; color: var(--text); background: var(--bg); border: 1px
 .kv-rows .kvrow { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; gap: 6px; margin-bottom: 6px; }
 .kv-rows .kvrow input { width: 100%; min-width: 0; }
 .props input, .props select, .props textarea { width: 100%; }
+.props input[type=checkbox] { width: auto; flex: none; margin: 0; }
+.props .notify-box label.check { display: flex; margin: 2px 0; }
 .graph .end-dot.fb, .editor .end-dot.fb { fill: #c77700; }
 .graph .end-label.fb, .editor .end-label.fb { fill: #c77700; font-weight: 600; }
 .editor-canvas .node.invalid rect { stroke: #c0392b; stroke-dasharray: 4 3; }
@@ -188,6 +190,9 @@ textarea { font: inherit; color: var(--text); background: var(--bg); border: 1px
 .pal-item.t-record { background: var(--n-rec); }
 .rec-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 0; border-top: 1px solid var(--line); }
 .rec-row:first-of-type { border-top: 0; }
+.rec-result { flex-basis: 100%; }
+.rec-result p { margin: 4px 0; }
+.rec-result .pre { white-space: pre-wrap; }
 .prompt-tools { display: grid; gap: 10px; margin-top: 10px; }
 .prompt-tools .tool { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .prompt-tools .tool > .lbl { min-width: 150px; font-weight: 600; }

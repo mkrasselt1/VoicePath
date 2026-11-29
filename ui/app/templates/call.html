@@ -32,6 +32,21 @@
       <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">Löschen</button>
     </form>
     {% endif %}
+    {% set res = r.result %}
+    {% if res %}
+    <div class="rec-result">
+      {% if res.summary %}<p><strong>Zusammenfassung:</strong> {{ res.summary }}</p>{% endif %}
+      {% for k, v in (res.fields or {}).items() %}<p class="small"><strong>{{ {'standort': 'Standort', 'kennzeichen': 'Kennzeichen', 'rueckruf': 'Rückruf'}.get(k, k) }}:</strong> {{ v }}</p>{% endfor %}
+      {% if res.transcript %}<details><summary>Transkript</summary><p class="pre">{{ res.transcript }}</p></details>{% endif %}
+      {% if res.error %}<p class="flash warn small">Transkription: {{ res.error }}</p>{% endif %}
+      {% for x in res.sent or [] %}
+      <p class="small {% if x.ok %}status-ok{% elif x.final %}status-err{% else %}muted{% endif %}">
+        {{ 'E-Mail' if x.kind == 'email' else 'SMS' }} an {{ x.name }}:
+        {% if x.ok %}gesendet {{ x.ts|dt }}{% elif x.final %}fehlgeschlagen ({{ x.error }}){% else %}ausstehend{% if x.error %}, letzter Fehler: {{ x.error }}{% endif %}{% endif %}
+      </p>
+      {% endfor %}
+    </div>
+    {% endif %}
   </div>
   {% endfor %}
 </section>

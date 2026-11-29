@@ -67,7 +67,9 @@ install -d -m 700 -o vpui -g vpui $VAR/ui $VAR/ui/tls
 install -d -m 755 -o root -g root $VAR/ai
 install -d -m 2770 -o asterisk -g vpaiio $VAR/ai/req
 install -d -m 2750 -o vpai -g vpaiio $VAR/ai/res
-install -d -m 2750 -o vpai -g voicepath $VAR/ai/calls $VAR/ai/vm $VAR/ai/status
+install -d -m 2750 -o vpai -g voicepath $VAR/ai/calls $VAR/ai/vm $VAR/ai/status $VAR/ai/rec
+# Aufnahme transkribieren/versenden: Asterisk legt Aufträge ab (recjob), Ergebnis/Versandstatus in rec (liest die UI)
+install -d -m 2770 -o asterisk -g vpaiio $VAR/ai/recjob
 # Ansagen per KI-Sprachausgabe: UI legt Text ab (ttsreq), KI-Dienst liefert WAV (ttsres)
 install -d -m 2770 -o vpui -g voicepath $VAR/ai/ttsreq
 install -d -m 2750 -o vpai -g voicepath $VAR/ai/ttsres

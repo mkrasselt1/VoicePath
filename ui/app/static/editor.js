@@ -157,7 +157,8 @@
       }
       case "connect": return "Angerufener + Anrufer verbinden";
       case "reject": return "Angerufener legt auf";
-      case "record": return n.mode === "call" ? "Gespräch mitschneiden" : `Nachricht${n.prompt ? "" : " sofort"}, max. ${n.max_seconds} s`;
+      case "record": return n.mode === "call" ? "Gespräch mitschneiden"
+        : `Nachricht${n.prompt ? "" : " sofort"}, max. ${n.max_seconds} s` + (n.transcribe ? ((n.notify || []).length ? ` → ${(n.notify || []).length} Empf.` : ", Transkript") : "");
       case "ai_say": return "„" + (n.text || "") + "“";
       case "ai_intake": return "Felder: " + (n.fields || []).map((f) => f.key).join(", ");
       case "ai_route": return "→ " + (n.categories || []).map((c) => c.key).join(", ");
@@ -191,7 +192,7 @@
       dial_out: { destination: D.destinations.length ? D.destinations[0].id : 0, cli: "caller", ring_time: 30, callee: "", next: "" },
       connect: {},
       reject: {},
-      record: { mode: "message", prompt: "", max_seconds: 120, silence: 5, next: "" },
+      record: { mode: "message", prompt: "", max_seconds: 120, silence: 5, transcribe: false, notify: [], attach: true, next: "" },
       ai_say: { text: "Bitte bleiben Sie in der Leitung, wir verbinden Sie.", tags: [], out: { done: "" } },
       ai_intake: {
         intro: "Ich nehme kurz Ihre Angaben auf, damit wir Ihnen schnell helfen können.",
@@ -628,10 +629,11 @@
         props.append(h("p", { class: "muted" }, "Nur auf der Angerufenen-Seite: legt beim Angerufenen auf, der Anrufer geht am Ausgang „nicht verbunden“ weiter."));
         break;
       case "record":
-        props.append(select(n, "mode", "Art", Object.entries(D.recordModes), false, () => { render(); showProps(); }),
+        props.append(select(n, "mode", "Art", Object.entries(D.recordModes), false, () => { if (n.mode !== "message") { n.transcribe = false; n.notify = []; } render(); showProps(); }),
           select(n, "prompt", n.mode === "call" ? "Hinweis-Ansage (Pflicht: „Dieses Gespräch wird aufgezeichnet …“)" : "Ansage vor der Aufnahme (leer = sofort aufnehmen, z. B. für automatische Anrufe)", promptOptions(n.mode !== "call")));
-        if (n.mode === "message") props.append(number(n, "max_seconds", "Höchstdauer, Sekunden (oder Ende per Taste)", 5, 300),
-          number(n, "silence", "Ende nach so vielen Sekunden Stille (0 = nur Höchstdauer)", 0, 30));
+        if (n.mode === "message") props.append(number(n, "max_seconds", "Höchstdauer, Sekunden (oder Ende per Taste)", 5, 600),
+          number(n, "silence", "Ende nach so vielen Sekunden Stille (0 = bis Auflegen, Tasten beenden nicht)", 0, 30),
+          notifyEditor(n));
         props.append(h("p", { class: "muted small" }, n.mode === "call"
           ? "Zeichnet das spätere Gespräch mit dem Agenten auf (nur solange verbunden). Gesprächsaufzeichnung braucht die Einwilligung aller Beteiligten (§ 201 StGB, DSGVO), auch der Mitarbeiter."
           : "Die Aufnahme erscheint beim Anruf unter „Aufnahmen“. Danach geht es am Ausgang weiter."));
@@ -669,6 +671,35 @@
     } }, "Knoten löschen"));
   }
   // Regeln der Weiche: je Regel ein Ausgang; Ausgänge wandern beim Löschen mit
+  // Nach dem Anruf transkribieren und an Empfänger aus der festen Liste schicken
+  function notifyEditor(n) {
+    const box = h("div", { class: "notify-box" });
+    const tr = h("input", { type: "checkbox", checked: !!n.transcribe });
+    tr.addEventListener("change", () => {
+      n.transcribe = tr.checked;
+      if (!tr.checked) n.notify = [];
+      markDirty(); render(); showProps();
+    });
+    box.append(h("label", { class: "check" }, tr, "Nach dem Anruf transkribieren und zusammenfassen (KI)"));
+    if (!n.transcribe) return box;
+    n.notify = Array.isArray(n.notify) ? n.notify : [];
+    if (!D.recipients.length) box.append(h("p", { class: "flash warn" }, "Noch keine Empfänger: unter Ablauf → Empfänger anlegen."));
+    for (const r of D.recipients) {
+      const cb = h("input", { type: "checkbox", checked: n.notify.includes(r.id) });
+      cb.addEventListener("change", () => {
+        n.notify = n.notify.filter((x) => x !== r.id);
+        if (cb.checked) n.notify.push(r.id);
+        markDirty(); render();
+      });
+      box.append(h("label", { class: "check" }, cb, `${r.kind}: ${r.name} (${r.address})`));
+    }
+    const at = h("input", { type: "checkbox", checked: n.attach !== false });
+    at.addEventListener("change", () => { n.attach = at.checked; markDirty(); });
+    box.append(h("label", { class: "check" }, at, "Aufnahme als MP3 an E-Mails anhängen"),
+      h("p", { class: "muted small" }, "SMS enthalten Anrufer, Uhrzeit und Zusammenfassung, E-Mails zusätzlich das ganze Transkript. Versand erst, wenn die Aufnahme beendet ist."));
+    return h("div", { class: "pfield" }, h("span", {}, "Transkript senden"), box);
+  }
+
   function rulesList(n) {
     const box = h("div", { class: "rules" });
     n.rules.forEach((r, idx) => {

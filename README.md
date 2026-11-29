@@ -85,6 +85,9 @@ Unter **Team → Rufnummern-Listen** legt ein Admin Listen bekannter Anrufer an,
 ## Aufnahme-Knoten
 - **Nachricht:** Der Anrufer spricht nach der Ansage (Ende nach einstellbarer Stille, per Taste oder nach der Höchstdauer), danach geht der Ablauf weiter, z. B. zur Rufgruppe. Die Ansage ist optional: Ohne Ansage beginnt die Aufnahme sofort.
 - **Automatische Auftragsanrufe** (Systeme, die nach dem Annehmen sofort losreden): Asterisk nimmt jeden Anruf sofort an, solche Ansagen gingen sonst während Begrüßung und Klingeln verloren. Ablauf dafür, direkt hinter dem Eingang: „Weiche“ oder „Bedingung: Anrufernummer beginnt mit …“ (bekannte Nummern der Systeme) → „Aufnahme: Nachricht“ **ohne Ansage**, Stille **0** → „Tag setzen: auftrag“. Mit Stille 0 wird bis zum Auflegen aufgenommen (höchstens 10 Minuten), Tastentöne beenden die Aufnahme nicht. Begrüßung und Klingeln werden für diese Nummern übersprungen. Die Aufnahme steht beim Anruf, über das Tag findet man alle Auftragsanrufe.
+- **Transkript senden** (nur „Nachricht“): Im Knoten „Nach dem Anruf transkribieren“ anhaken und Empfänger auswählen. Ist die Aufnahme beendet (spätestens 20 s nach dem Auflegen), macht der KI-Dienst daraus Transkript, Zusammenfassung und die Felder Standort, Kennzeichen und Rückruf. Die E-Mail enthält alles und auf Wunsch die Aufnahme als MP3, die SMS Anrufer, Uhrzeit und Zusammenfassung. Klappt der Versand nicht, versucht er es bis zu 6-mal (Abstand wachsend bis 1 h). Transkript und Versandstatus stehen beim Anruf unter „Aufnahmen“. Ohne Spracherkennung geht die Nachricht trotzdem raus, nur ohne Text.
+  Einrichtung: Empfänger unter **Ablauf → Empfänger** anlegen (nur diese Adressen sind erlaubt), Zugangsdaten in `/etc/voicepath/ai.env` unter `NOTIFY_*` (SMTP und SMS-Webhook, Beispiele in der Vorlage), dann `systemctl restart voicepath-ai`. Die Seite **KI** zeigt, ob E-Mail und SMS eingerichtet sind.
+  Typischer Aufbau für Auftragsanrufe: Weiche (Nummer des Systems) → „Aufnahme: Nachricht“ ohne Ansage, Stille 0, Transkript an Dispo per E-Mail und Bereitschaft per SMS → „Tag setzen: auftrag“.
 - **Gespräch mitschneiden:** Ab diesem Knoten wird das spätere Gespräch mit dem Agenten aufgezeichnet, nur solange verbunden.
 
 Aufnahmen stehen beim Anruf unter „Aufnahmen“. Jedes Anhören wird protokolliert, gelöscht wird automatisch nach der Frist unter Einstellungen (Standard 30 Tage).
@@ -136,7 +139,7 @@ Die UI und die Konfigurationserzeugung sind automatisiert getestet. Folgendes mu
 10. KI: `asterisk -rx "module show like audiosocket"` zeigt `app_audiosocket` geladen. Testanruf durch einen KI-Knoten: KI-Hinweis, Rückfrage, Ergebnis im Anrufprotokoll.
 11. Mensch-Fallback: `systemctl stop voicepath-ai`, dann anrufen. Die Fallback-Gruppe muss klingeln (Fehler-Ausgang offen) und der Anruf das Tag `fallback` tragen. Danach `systemctl start voicepath-ai`.
 12. Mehrere Rufnummern: Jede Nummer einmal anrufen. Im Zeitverlauf stehen „Gewählte Nummer“ und „Eingang: …“. Steht dort „alle anderen Nummern“, obwohl ein Eingang angelegt ist, schickt der Anbieter die Nummer in einem anderen Format: die angezeigte „Gewählte Nummer“ als Eingang eintragen.
-13. Aufnahme: Nachricht aufnehmen und beim Anruf anhören. Mitschnitt: Hinweis ertönt, Gespräch mit Agent erscheint unter „Aufnahmen“. `asterisk -rx "module show like mixmonitor"` muss `app_mixmonitor` zeigen.
+13. Aufnahme: Nachricht aufnehmen und beim Anruf anhören. Mit „Transkript senden“: E-Mail mit MP3 und SMS kommen an, beim Anruf steht „gesendet“. Mitschnitt: Hinweis ertönt, Gespräch mit Agent erscheint unter „Aufnahmen“. `asterisk -rx "module show like mixmonitor"` muss `app_mixmonitor` zeigen.
 14. Anruf nach draußen: Ziel anlegen, Knoten mit Angerufenen-Seite (Sprachausgabe + „1 = annehmen“) testen. Beim Ziel muss die gewählte Nummer erscheinen (CLIP no screening beim Anbieter freigeschaltet?). „2“ drücken: Anrufer geht über „nicht verbunden“ weiter.
 
 ## Notfall-Befehle (im Container)
@@ -158,3 +161,4 @@ asterisk -rx "pjsip show registrations"
 | `ui/app/` | Web-UI (FastAPI, Jinja, eigener Node-RED-artiger Editor ohne Fremd-JavaScript) |
 | `ai/vpai.py` | KI-Dienst: AudioSocket ↔ STT/Chat/TTS, Voicemail-Auswertung |
 | `dev/demo.py` | Lokale Demo der Web-UI mit Beispieldaten (wird nicht installiert) |
+| `tests/` | Tests ohne Asterisk und Netz: `python -m unittest discover -s tests` |

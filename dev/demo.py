@@ -32,7 +32,7 @@ USER, PASSWORD = "admin", "Demo-Passwort-123"
 
 def setup_env(data):
     for d in ("control/desired", "control/prompts", "control/status", "logs", "vm/INBOX", "vm/Old",
-              "ai/calls", "ai/vm", "ai/status", "ai/ttsreq", "ai/ttsres", "rec", "tls"):
+              "ai/calls", "ai/vm", "ai/status", "ai/ttsreq", "ai/ttsres", "ai/rec", "ai/recjob", "rec", "tls"):
         os.makedirs(os.path.join(data, d), exist_ok=True)
     os.environ.update(VP_DB=os.path.join(data, "ui.db"), VP_CONTROL=os.path.join(data, "control"),
                       VP_LOGS=os.path.join(data, "logs"), VP_VOICEMAIL=os.path.join(data, "vm"),
@@ -141,6 +141,8 @@ def seed(data):
             c.execute("INSERT INTO agents(id,name,ext,mobile,active) VALUES(?,?,?,?,?)", (aid, name, ext, mob, act))
         c.execute("UPDATE groups SET name='Disposition' WHERE id=1")
         c.execute("INSERT INTO destinations(id,name,number) VALUES(1,'Partnerwerkstatt Müller','0301234567')")
+        c.execute("INSERT INTO recipients(id,name,kind,address) VALUES(1,'Disposition','email','dispo@example.org')")
+        c.execute("INSERT INTO recipients(id,name,kind,address) VALUES(2,'Bereitschaftshandy','sms','01701234567')")
         c.execute("INSERT INTO groups(id,name) VALUES(2,'Bereitschaft Nacht')")
         c.execute("INSERT INTO number_lists(id,name) VALUES(1,'Auftragssysteme'),(2,'Stammkunden')")
         c.executemany("INSERT INTO number_list_entries(list_id,number,note) VALUES(?,?,?)",
@@ -220,6 +222,16 @@ def seed(data):
                    "fields": {"rueckruf": "0172 9876543"}}, f, ensure_ascii=False)
     with open(os.path.join(data, "rec", f"{t3}.13-n5.wav"), "wb") as f:
         f.write(silence_wav(3))
+    with open(os.path.join(data, "ai", "rec", f"{t3}.13-n5.json"), "w", encoding="utf-8") as f:
+        json.dump({"lid": f"{t3}.13", "node": "n5", "caller": "+4915112345678", "start": t3, "stt_tries": 0,
+                   "transcript": "Auftrag 4711, Pannenfahrzeug auf der A2 Höhe Parkplatz Lappwald, Kennzeichen BS-AB 123, "
+                                 "Rückruf bitte an 0151 12345678.",
+                   "summary": "Auftrag 4711: Panne auf der A2 am Parkplatz Lappwald.",
+                   "fields": {"standort": "A2, Parkplatz Lappwald", "kennzeichen": "BS-AB 123", "rueckruf": "0151 12345678"},
+                   "sent": [{"rid": 1, "name": "Disposition", "kind": "email", "ok": True, "final": False, "tries": 0,
+                             "error": "", "ts": t3 + 140},
+                            {"rid": 2, "name": "Bereitschaftshandy", "kind": "sms", "ok": False, "final": False, "tries": 1,
+                             "error": "Webhook: HTTP 503", "next_try": t3 + 260}]}, f, ensure_ascii=False)
     for slug in ("hotline-ansage", "bitte-warten"):
         with open(os.path.join(data, "control", "prompts", slug + ".wav"), "wb") as f:
             f.write(silence_wav())

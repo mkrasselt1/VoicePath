@@ -56,6 +56,10 @@ ERRORS = {
     "name": "Name ungültig oder bereits vergeben.",
     "code": "Code falsch. Bitte erneut versuchen.",
     "number": "Rufnummer ungültig oder gesperrt (nur deutsche Festnetz-/Mobilnummern, keine Sonderrufnummern).",
+    "address": "Adresse ungültig: E-Mail im Format name@firma.de, SMS nur an deutsche Mobil-/Festnetznummern.",
+    "kind": "Art ungültig.",
+    "limit": "Höchstzahl erreicht.",
+    "publish": "Gespeichert, aber die Konfiguration konnte nicht veröffentlicht werden (siehe Übersicht).",
 }
 
 SEC_HEADERS = {
@@ -197,6 +201,10 @@ def flow_uses_list(flow, lid):
         if any(t.get("kind") == "caller_list" and t.get("list") == lid for t in tests):
             return True
     return False
+
+
+def recip_ids(c):
+    return {r["id"] for r in c.execute("SELECT id FROM recipients")}
 
 
 def lookups(c):
@@ -611,6 +619,62 @@ async def lists_delete(request: Request):
         raise Redirect("/lists?ok=deleted")
 
 
+# ---------------------------------------------------------------- Empfänger für Aufnahmen (E-Mail/SMS)
+def _recips_in_use(c, rid):
+    return any(rid in (n.get("notify") or [])
+               for f in (get_draft(c), bridge.published_flow(c)[1]) for n in f["nodes"])
+
+
+@app.get("/recipients")
+def recipients_page(request: Request):
+    with closing(db.connect()) as c:
+        s = current(request, c, role="admin")
+        rows = c.execute("SELECT * FROM recipients ORDER BY name").fetchall()
+        return render(request, "recipients.html", s, recips=rows, kinds=S.RECIPIENT_KINDS)
+
+
+@app.post("/recipients/save")
+async def recipients_save(request: Request):
+    with closing(db.connect()) as c:
+        s, form = await post_form(request, c, role="admin")
+        name, kind, raw = fs(form, "name", 40), fs(form, "kind", 10), fs(form, "address", 200)
+        if not S.RE_NAME.fullmatch(name):
+            raise Redirect("/recipients?err=name")
+        if kind not in S.RECIPIENT_KINDS:
+            raise Redirect("/recipients?err=kind")
+        addr = S.normalize_recipient(kind, raw)
+        if not addr:
+            raise Redirect("/recipients?err=address")
+        rid = fs(form, "id", 10)
+        if rid.isdigit():
+            row = c.execute("SELECT kind FROM recipients WHERE id=?", (int(rid),)).fetchone()
+            if not row:
+                raise Redirect("/recipients")
+            c.execute("UPDATE recipients SET name=?, kind=?, address=? WHERE id=?", (name, kind, addr, int(rid)))
+        else:
+            if c.execute("SELECT COUNT(*) FROM recipients").fetchone()[0] >= S.LIMITS["recipients"]:
+                raise Redirect("/recipients?err=limit")
+            c.execute("INSERT INTO recipients(name, kind, address) VALUES(?,?,?)", (name, kind, addr))
+        err = publish(c)
+        audit(c, request, s["username"], "empfaenger_gespeichert", f"{name}: {S.RECIPIENT_KINDS[kind]} {addr}")
+        raise Redirect("/recipients?err=publish" if err else "/recipients?ok=saved")
+
+
+@app.post("/recipients/delete")
+async def recipients_delete(request: Request):
+    with closing(db.connect()) as c:
+        s, form = await post_form(request, c, role="admin")
+        rid = fs(form, "id", 10)
+        if not rid.isdigit():
+            raise Redirect("/recipients")
+        if _recips_in_use(c, int(rid)):
+            raise Redirect("/recipients?err=inuse")
+        c.execute("DELETE FROM recipients WHERE id=?", (int(rid),))
+        publish(c)
+        audit(c, request, s["username"], "empfaenger_geloescht", rid)
+        raise Redirect("/recipients?ok=deleted")
+
+
 # ---------------------------------------------------------------- Anrufablauf (Graph)
 def get_draft(c):
     raw = db.get_setting(c, "flow_draft")
@@ -644,6 +708,8 @@ def editor_data(c, flow, s):
         "lists": [{"id": r["id"], "name": r["name"]}
                   for r in c.execute("SELECT id,name FROM number_lists ORDER BY name")],
         "recordModes": S.RECORD_MODES,
+        "recipients": [{"id": r["id"], "name": r["name"], "kind": S.RECIPIENT_KINDS[r["kind"]], "address": r["address"]}
+                       for r in c.execute("SELECT * FROM recipients ORDER BY name") if r["kind"] in S.RECIPIENT_KINDS],
         "days": [[d, S.DAY_LABELS[d]] for d in S.DAYS],
         "geo": {"nodeW": flowgraph.NODE_W, "portGap": flowgraph.PORT_GAP,
                 "entryW": flowgraph.ENTRY_W, "entryH": flowgraph.ENTRY_H},
@@ -659,7 +725,7 @@ def flow_page(request: Request):
         view = request.query_params.get("view", "draft")
         problem = None
         try:
-            S.validate_flow(get_draft(c), set(prompts), set(groups), dest_ids(c), list_ids(c))
+            S.validate_flow(get_draft(c), set(prompts), set(groups), dest_ids(c), list_ids(c), recip_ids(c))
         except S.Invalid as e:
             problem = str(e)
         versions = c.execute("SELECT version, ts, username FROM flow_versions ORDER BY version DESC LIMIT 20").fetchall()
@@ -690,7 +756,7 @@ async def flow_save(request: Request):
             body = await request.json()
             _, groups, prompts = lookups(c)
             S.need(isinstance(body, dict), "Ungültige Anfrage")
-            clean = S.validate_flow(body.get("flow"), set(prompts), set(groups), dest_ids(c), list_ids(c))
+            clean = S.validate_flow(body.get("flow"), set(prompts), set(groups), dest_ids(c), list_ids(c), recip_ids(c))
         except (ValueError, RecursionError) as e:
             msg = str(e) if isinstance(e, S.Invalid) else "Ungültige Daten"
             return JSONResponse({"ok": False, "error": msg}, status_code=400)
@@ -706,7 +772,7 @@ async def flow_publish(request: Request):
         _, groups, prompts = lookups(c)
         flow = get_draft(c)
         try:
-            clean = S.validate_flow(flow, set(prompts), set(groups), dest_ids(c), list_ids(c))
+            clean = S.validate_flow(flow, set(prompts), set(groups), dest_ids(c), list_ids(c), recip_ids(c))
             S.need(clean["entry"] or any(d["next"] for d in clean["dids"]), "Bitte einen Eingang mit einem Knoten verbinden.")
             version = bridge.published_flow(c)[0] + 1
             S.validate_config(bridge.build_config(c, clean, version))
@@ -1022,6 +1088,7 @@ def call_page(request: Request, lid: str):
         recs = bridge.recordings(lid)
         for r in recs:
             r["label"] = labels.get(r["node"], r["node"]) if flow else r["node"]
+            r["result"] = bridge.rec_result(lid, r["node"])
         return render(request, "call.html", s, call=summ, timeline=timeline, graph=graph, version=version,
                       ai=bridge.ai_call(lid), recordings=recs)
 

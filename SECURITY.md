@@ -140,6 +140,22 @@ Gegen Asterisk 22.5 geprüft: Liste lädt, Weiche nimmt für gelistete, anonyme 
 | 1 | **Gefunden:** `contact_deny`/`contact_permit` standen in der AOR-Vorlage. Asterisk 22 lehnt die AOR dann ganz ab: Tischtelefone konnten sich nicht anmelden, und die Kontakt-Beschränkung auf das LAN (Feature 1, Nr. 1) war nie aktiv | mittel | Beide Optionen stehen jetzt in der Endpoint-Vorlage, wo Asterisk sie erwartet. Die PJSIP-ACL und die Proxmox-Firewall galten weiterhin |
 | 2 | **Gefunden:** `FILE(…,,,al)` erkennt das Zeilenformat aus der Datei und schreibt nichts, wenn `vp-trace.log` fehlt oder leer ist (nach Installation und nach jeder Rotation). Der Anruf-Weg blieb leer | niedrig | Format fest auf Unix (`FILE(…,,,al,u)`). Gegen Asterisk 22.5 mit fehlender und leerer Datei geprüft |
 
+## Feature 10 – Aufnahme transkribieren und per E-Mail/SMS senden
+
+| # | Angriffsweg | Risiko | Maßnahme |
+|---|---|---|---|
+| 1 | Aufnahmen an fremde Adressen schicken (Datenabfluss) | hoch | Adressen nur in der Empfängerliste (nur `admin`, Audit-Log). Der Knoten speichert nur Empfänger-IDs, Asterisk schreibt nur geprüfte IDs in den Auftrag. Eine kompromittierte UI könnte Empfänger anlegen, hat aber ohnehin Lesezugriff auf alle Aufnahmen, das Risiko wächst also nicht |
+| 2 | Header-Injection in E-Mails (Adresse, Betreff mit Anrufernummer/Knotenname) | hoch | E-Mail-Adressen streng per `fullmatch` (keine Anführungszeichen, Leerzeichen, Zeilenumbrüche, IP-Literale), auch im Apply- und KI-Dienst erneut geprüft. Anrufernummer im Auftrag nur `+0-9`/`anonym`, Texte ohne Steuerzeichen. Versand mit `email.message.EmailMessage`. Test vorhanden |
+| 3 | Manipulierter Auftrag in `ai/recjob` | mittel | Format per `fullmatch`, Anruf-ID und Knoten müssen zum Dateinamen passen, sonst wird er verworfen. Gelesen mit `O_NOFOLLOW` und Größenlimit. Verzeichnis nur `asterisk`/`vpaiio` (2770). Test vorhanden |
+| 4 | SMTP-/Webhook-Zugangsdaten | hoch | Nur in `/etc/voicepath/ai.env` (root, 600), nicht in der UI. UI zeigt nur Hostnamen. SMTP immer mit Zertifikatsprüfung (STARTTLS/SSL), ohne TLS nur zu privaten Adressen. Webhook nur https, http nur im eigenen Netz, keine Weiterleitungen, ein Header ohne Steuerzeichen. Test vorhanden |
+| 5 | Prompt-Injection über die Sprachnachricht | mittel | Das Modell liefert nur Zusammenfassung und drei feste Felder, Länge begrenzt, ohne Steuerzeichen. Es bestimmt weder Empfänger noch Versand. Hinweis in jeder E-Mail, dass der Text von einer KI stammt |
+| 6 | Kosten/Spam durch viele Anrufe (SMS-Gebühren) | mittel | Nur Knoten, die ausdrücklich versenden; Anruflimit pro Nummer greift vorher. SMS höchstens 480 Zeichen, je Empfänger höchstens 6 Versuche mit wachsendem Abstand bis 1 h. **Rest:** kein eigenes Tageslimit für SMS, beim Anbieter ein Budget setzen |
+| 7 | Große Dateien | niedrig | WAV höchstens 12 MB (10 min), MP3 mit 32 kbit/s (ca. 2,4 MB); STT-Antwort höchstens 1 MB, Transkript höchstens 20 000 Zeichen |
+| 8 | Neue Abhängigkeit `lameenc` (C-Erweiterung, MP3) | niedrig | Feste Version, läuft im gehärteten KI-Dienst. Fehlt sie, wird WAV angehängt |
+
+**Restrisiken:** E-Mail ist zwischen den Mailservern oft nicht Ende-zu-Ende verschlüsselt, Transkript und Aufnahme liegen danach im Postfach außerhalb der Löschfrist. Das gehört in die Datenschutzerklärung des Betreibers. Versand gegen echten SMTP-Server und SMS-Anbieter ist nur mit Test-Doubles geprüft.
+
+
 ## Restrisiken aus Feature 1–2
 - Die Datacenter-Firewall muss in Proxmox aktiv sein, sonst greifen die CT-Regeln nicht. Das Script warnt nur und schaltet sie nicht selbst ein, um den Host-Zugang nicht zu gefährden.
 - Das selbstsignierte Zertifikat verleitet zum Wegklicken von Warnungen (MITM im LAN). Besser: eigene CA oder das Zertifikat auf den Clients importieren.

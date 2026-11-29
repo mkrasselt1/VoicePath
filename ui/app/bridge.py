@@ -78,6 +78,8 @@ def build_config(c, flow=None, version=None):
                        numbers=[e["number"] for e in c.execute(
                            "SELECT number FROM number_list_entries WHERE list_id=? ORDER BY number", (r["id"],))])
                   for r in c.execute("SELECT id,name FROM number_lists ORDER BY id")],
+        "recipients": [dict(id=r["id"], name=r["name"], kind=r["kind"], address=r["address"])
+                       for r in c.execute("SELECT * FROM recipients ORDER BY id")],
         "flow": flow,
     }
 
@@ -494,6 +496,13 @@ def ai_live(minutes=15, limit=10):
             out.append(data)
     out.sort(key=lambda x: x.get("updated", 0), reverse=True)
     return out[:limit]
+
+
+def rec_result(lid, node):
+    """Transkript und Versandstatus einer Aufnahme (vom KI-Dienst geschrieben)."""
+    if not RE_LINKEDID.fullmatch(lid or "") or not S.RE_NODE.fullmatch(node or ""):
+        return None
+    return _read_json(os.path.join(AI_DIR, "rec", f"{lid}-{node}.json"))
 
 
 def ai_voicemail(origtime, msg):

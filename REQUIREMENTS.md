@@ -50,7 +50,7 @@ Konflikt mit T7 (keine zusätzlichen Cloud-Dienste): Die OpenAI-kompatible Schni
 | N2 | Knoten „Anruf nach draußen“ an bekannte Ziele, wählbare angezeigte Nummer (CLIP no screening), **Angerufenen-Seite** mit eigenen Knoten vor dem Verbinden | umgesetzt (Ziele nach draußen, gestrichelte Angerufenen-Seite, Verbinden/Ablehnen) |
 | N2a | Knoten „Weiche“ mit mehreren Ausgängen | umgesetzt |
 | N2b | Automatische Auftragsanrufe von bekannten Nummern ohne Begrüßung bis zum Auflegen aufnehmen | umgesetzt (Aufnahme ohne Ansage, Stille 0; bekannte Nummern über Team → Rufnummern-Listen und die Regel „Anrufer steht auf Rufnummern-Liste“) |
-| N8 | Knoten „SMS senden“ und „E-Mail senden“ über konfigurierbare Endpunkte | offen |
+| N8 | Knoten „SMS senden“ und „E-Mail senden“ über konfigurierbare Endpunkte | teilweise: Aufnahme „Nachricht“ wird nach dem Anruf transkribiert und per E-Mail (SMTP, MP3 im Anhang) oder SMS (Webhook) an feste Empfänger geschickt. Eigene Knoten fehlen noch (brauchen N5) |
 | N3 | Zwei eingehende Anrufe verbinden (Warteschleife parken, aus anderem Ablauf abholen) | offen |
 | N4 | Mehrere SIP-Anbieter/Trunks | offen |
 | N5 | Ablauf läuft nach dem Auflegen weiter (z. B. Agenten aktiv anrufen und Aufnahme/Zusammenfassung vorspielen) | offen |

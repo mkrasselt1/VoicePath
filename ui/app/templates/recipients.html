@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Empfänger{% endblock %}
+{% block content %}
+<h1>Empfänger für Aufnahmen</h1>
+<p class="muted">Nur an diese Adressen kann der Knoten „Aufnahme: Nachricht“ das Transkript schicken. Im Knoten wählt man die Empfänger aus der Liste, eine freie Adresse lässt sich dort nicht eintragen. E-Mails gehen über den SMTP-Server, SMS über den Webhook aus <code>/etc/voicepath/ai.env</code> (<code>NOTIFY_*</code>).</p>
+<section class="card">
+  <table>
+    <thead><tr><th>Name</th><th>Art</th><th>Adresse</th><th></th></tr></thead>
+    <tbody>
+    {% for r in recips %}
+      <tr>
+        <td colspan="3">
+          <form method="post" action="/recipients/save" class="row wrap">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}">
+            <input name="name" value="{{ r.name }}" required maxlength="40" aria-label="Name">
+            <select name="kind" aria-label="Art">
+              {% for k, label in kinds.items() %}<option value="{{ k }}" {% if r.kind == k %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+            <input name="address" value="{{ r.address }}" required maxlength="200" aria-label="Adresse">
+            <button>Speichern</button>
+          </form>
+        </td>
+        <td>
+          <form method="post" action="/recipients/delete" class="inline" data-confirm="Empfänger {{ r.name }} löschen?">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}">
+            <button class="danger">Löschen</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">Noch keine Empfänger.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+<section class="card">
+  <h2>Neuer Empfänger</h2>
+  <form method="post" action="/recipients/save" class="row wrap">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="name" required maxlength="40" placeholder="z. B. Disposition">
+    <select name="kind" aria-label="Art">
+      {% for k, label in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}
+    </select>
+    <input name="address" required maxlength="200" placeholder="dispo@firma.de oder 0171 1234567">
+    <button class="primary">Anlegen</button>
+  </form>
+</section>
+{% endblock %}

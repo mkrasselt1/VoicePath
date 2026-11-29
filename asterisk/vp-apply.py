@@ -374,8 +374,14 @@ def render_flow(flow):
                       f" same => n,Gosub(vp-trace,s,1({i},record,call))",
                       f" same => n,MixMonitor({f},b)", f" same => n(skip),{go(n['next'])}"]
             else:
-                L += [f" same => n,Gosub(vp-trace,s,1({i},record,message))",
-                      f" same => n,Record({f},{n['silence']},{n['max_seconds']},{'kx' if n['silence'] == 0 else 'k'})",
+                L.append(f" same => n,Gosub(vp-trace,s,1({i},record,message))")
+                if n.get("transcribe"):
+                    # Auftrag an den KI-Dienst: nach dem Anruf transkribieren und an die Empfänger schicken.
+                    # Nur Knoten-ID, Anruf-ID, gefilterte Anrufernummer, Zeit und geprüfte Empfänger-IDs.
+                    rc = ".".join(str(r) for r in n["notify"])
+                    L.append(f" same => n,Set(FILE(${{VP_AI_DIR}}/recjob/${{CHANNEL(linkedid)}}-{i})="
+                             f"v1|{i}|${{CHANNEL(linkedid)}}|${{FILTER(0-9+a-z,${{VP_CID_SHOW}})}}|${{EPOCH}}|{rc}|{int(n['attach'])})")
+                L += [f" same => n,Record({f},{n['silence']},{n['max_seconds']},{'kx' if n['silence'] == 0 else 'k'})",
                       f" same => n,Gosub(vp-trace,s,1({i},recorded,${{RECORD_STATUS}}))",
                       f" same => n,{go(n['next'])}"]
         elif t in S.AI_TYPES:

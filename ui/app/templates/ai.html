@@ -28,6 +28,19 @@
 </section>
 
 <section class="card">
+  <h2>Versand von Aufnahmen</h2>
+  {% set nt = st.notify or {} %}
+  <table>
+    <tbody>
+      <tr><td>E-Mail (SMTP)</td><td>{{ nt.smtp_host if nt.email else 'nicht eingerichtet' }}</td></tr>
+      <tr><td>SMS (Webhook)</td><td>{{ nt.sms_host if nt.sms else 'nicht eingerichtet' }}</td></tr>
+    </tbody>
+  </table>
+  {% if nt.error %}<p class="flash err">{{ nt.error }}</p>{% endif %}
+  <p class="muted">Zugangsdaten stehen nur in <code>/etc/voicepath/ai.env</code> (<code>NOTIFY_*</code>). Die Empfänger legt man unter <a href="/recipients">Empfänger</a> an, im Knoten „Aufnahme: Nachricht“ wählt man sie aus.</p>
+</section>
+
+<section class="card">
   <h2>Einstellungen</h2>
   <form method="post" action="/ai" class="stack">
     <input type="hidden" name="csrf" value="{{ csrf }}">

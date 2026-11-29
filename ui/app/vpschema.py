@@ -32,6 +32,9 @@ RE_CALLER = re.compile(r"\+[0-9]{6,15}")  # Eintrag einer Rufnummern-Liste (E.16
 RE_DID = re.compile(r"\+?[0-9]{1,16}")  # angerufene Nummer: +4930123456, 030123456 oder Durchwahl
 RE_DID_ID = re.compile(r"e[0-9]{1,3}")
 RE_TEXT = re.compile(r"[^\x00-\x08\x0b-\x1f\x7f]{1,4000}")  # Freitext für die KI, nie in Asterisk-Konfiguration
+# E-Mail-Empfänger: bewusst enger als RFC 5322 (keine Anführungszeichen, Kommentare, IP-Literale)
+RE_EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@(?=.{4,190}\Z)([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}")
+RECIPIENT_KINDS = {"email": "E-Mail", "sms": "SMS"}
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DAY_LABELS = {"mon": "Mo", "tue": "Di", "wed": "Mi", "thu": "Do", "fri": "Fr", "sat": "Sa", "sun": "So"}
@@ -110,7 +113,7 @@ RECORD_MODES = {
 }
 
 LIMITS = {"dids": 20, "nodes": 200, "agents": 300, "phones": 200, "groups": 50, "rules": 14, "prompts": 200,
-          "lists": 50, "list_numbers": 2000}
+          "lists": 50, "list_numbers": 2000, "recipients": 50, "notify": 10}
 
 
 def as_int(v, lo, hi, what):
@@ -153,6 +156,26 @@ def normalize_mobile(raw):
     elif s.startswith("0049"):
         s = "0" + s[4:]
     return s if callable_number(s) else None
+
+
+def normalize_recipient(kind, raw):
+    """Adresse eines Empfängers prüfen und vereinheitlichen. None = ungültig."""
+    if kind == "email":
+        a = (raw or "").strip()
+        return a if RE_EMAIL.fullmatch(a) and ".." not in a else None
+    if kind == "sms":
+        return normalize_mobile(raw)
+    return None
+
+
+def validate_recipient(r, rid):
+    name = as_str(r.get("name"), RE_NAME, "Empfänger: Name")
+    kind = r.get("kind")
+    need(isinstance(kind, str) and kind in RECIPIENT_KINDS, f"{name}: Art ungültig")
+    addr = r.get("address")
+    need(isinstance(addr, str) and normalize_recipient(kind, addr) == addr,
+         f"{name}: {'E-Mail-Adresse' if kind == 'email' else 'Mobilnummer'} ungültig")
+    return {"id": rid, "name": name, "kind": kind, "address": addr}
 
 
 def node_ports(node):
@@ -217,7 +240,7 @@ def validate_test(n, lbl, groups, lists=frozenset()):
     return out
 
 
-def validate_node(n, prompts, groups, dests=frozenset(), lists=frozenset()):
+def validate_node(n, prompts, groups, dests=frozenset(), lists=frozenset(), recips=frozenset()):
     need(isinstance(n, dict), "Knoten ungültig")
     out = {
         "id": as_str(n.get("id"), RE_NODE, "Knoten-ID"),
@@ -316,6 +339,15 @@ def validate_node(n, prompts, groups, dests=frozenset(), lists=frozenset()):
         out.update(mode=mode, prompt=prompt("prompt", mode == "message"), next=ref("next"),
                    max_seconds=as_int(n.get("max_seconds", 60), 5, 600, f"{lbl}: Höchstdauer"),
                    silence=as_int(n.get("silence", 3), 0, 30, f"{lbl}: Stille bis Ende"))
+        # Nachricht nach dem Anruf transkribieren und an feste Empfänger schicken (nur bekannte IDs,
+        # Adressen stehen ausschließlich in der Empfängerliste).
+        transcribe, notify, attach = n.get("transcribe", False), n.get("notify", []), n.get("attach", True)
+        need(type(transcribe) is bool and type(attach) is bool, f"{lbl}: Transkription ungültig")
+        need(isinstance(notify, list) and len(notify) <= LIMITS["notify"], f"{lbl}: höchstens {LIMITS['notify']} Empfänger")
+        need(all(type(r) is int and r in recips for r in notify), f"{lbl}: Empfänger existiert nicht")
+        need(not notify or (mode == "message" and transcribe), f"{lbl}: Versand nur bei transkribierter Nachricht")
+        need(not transcribe or mode == "message", f"{lbl}: Transkription nur bei Nachricht")
+        out.update(transcribe=transcribe, notify=sorted(set(notify)), attach=attach)
     elif t in AI_TYPES:
         def text(key, what, maxlen):
             v = as_str(n.get(key), RE_TEXT, f"{lbl}: {what}")
@@ -428,11 +460,11 @@ def flow_lanes(flow):
     return caller, callee
 
 
-def validate_flow(flow, prompts, groups, dests=frozenset(), lists=frozenset()):
+def validate_flow(flow, prompts, groups, dests=frozenset(), lists=frozenset(), recips=frozenset()):
     need(isinstance(flow, dict), "Ablauf ungültig")
     nodes = flow.get("nodes", [])
     need(isinstance(nodes, list) and len(nodes) <= LIMITS["nodes"], "Zu viele Knoten")
-    clean = [validate_node(n, prompts, groups, dests, lists) for n in nodes]
+    clean = [validate_node(n, prompts, groups, dests, lists, recips) for n in nodes]
     ids = [n["id"] for n in clean]
     need(len(set(ids)) == len(ids), "Doppelte Knoten-ID")
     idset = set(ids)
@@ -542,6 +574,16 @@ def validate_config(data):
         lists.append({"id": lid, "name": name,
                       "numbers": sorted({as_str(x, RE_CALLER, f"{name}: Rufnummer im Format +4930…") for x in nums})})
 
+    rec_in = data.get("recipients", [])
+    need(isinstance(rec_in, list) and len(rec_in) <= LIMITS["recipients"], "Empfänger ungültig")
+    recips, rids = [], set()
+    for r in rec_in:
+        need(isinstance(r, dict), "Empfänger ungültig")
+        rid = as_int(r.get("id"), 1, 999999, "Empfänger-ID")
+        need(rid not in rids, "Empfänger-ID doppelt")
+        rids.add(rid)
+        recips.append(validate_recipient(r, rid))
+
     ai_in = data.get("ai", {})
     need(isinstance(ai_in, dict), "KI-Einstellungen ungültig")
     vm_tags = ai_in.get("vm_tags", [])
@@ -569,5 +611,6 @@ def validate_config(data):
         "prompts": prompts,
         "destinations": dests,
         "lists": lists,
-        "flow": validate_flow(data.get("flow", {}), set(prompts), gids, dids_seen, lids),
+        "recipients": recips,
+        "flow": validate_flow(data.get("flow", {}), set(prompts), gids, dids_seen, lids, rids),
     }
