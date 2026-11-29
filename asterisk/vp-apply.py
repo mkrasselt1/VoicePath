@@ -209,9 +209,10 @@ def render_phones(phones, lan):
         "; automatisch erzeugt – nicht von Hand bearbeiten",
         "[desk-endpoint](!)", "type=endpoint", "transport=transport-udp", "context=internal",
         "disallow=all", "allow=g722,alaw,ulaw", "direct_media=no", "rtp_symmetric=yes",
-        "force_rport=yes", "rewrite_contact=yes", "dtmf_mode=rfc4733", "",
-        "[desk-aor](!)", "type=aor", "max_contacts=1", "remove_existing=yes", "qualify_frequency=30",
+        "force_rport=yes", "rewrite_contact=yes", "dtmf_mode=rfc4733",
+        # contact_deny/permit gehören zum Endpoint (in der AOR lehnt Asterisk 22 das ganze Objekt ab)
         "contact_deny=0.0.0.0/0.0.0.0", *[f"contact_permit={n}" for n in lan], "",
+        "[desk-aor](!)", "type=aor", "max_contacts=1", "remove_existing=yes", "qualify_frequency=30", "",
         "[desk-auth](!)", "type=auth", "auth_type=md5", "realm=asterisk", "",
     ]
     for p in phones:

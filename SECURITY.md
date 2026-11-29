@@ -131,7 +131,14 @@ Hinweis zur Entwicklung: Ein Ersetzen per `sed` über die Shell ging beim Bau sc
 | 4 | Große Listen als DoS (Dialplan-Reload, Speicher) | niedrig | Höchstens 50 Listen mit je 2.000 Nummern, Text höchstens 200 KB. Nur Admins, jede Änderung im Protokoll |
 | 5 | Liste löschen, die der Ablauf noch braucht | niedrig | Löschen gesperrt, solange Entwurf oder veröffentlichter Ablauf sie benutzt. Fehlende Liste lässt Schema-Prüfung und Deploy scheitern, alte Konfiguration bleibt aktiv |
 
-**Restrisiko:** `DIALPLAN_EXISTS` mit Extensions, die mit `+` beginnen, ist nur im erzeugten Dialplan geprüft, nicht gegen ein echtes Asterisk.
+Gegen Asterisk 22.5 geprüft: Liste lädt, Weiche nimmt für gelistete, anonyme und unbekannte Anrufer jeweils den richtigen Zweig.
+
+## Nachtest gegen Asterisk 22.5 (lokal)
+
+| # | Angriffsweg / Fehler | Risiko | Maßnahme |
+|---|---|---|---|
+| 1 | **Gefunden:** `contact_deny`/`contact_permit` standen in der AOR-Vorlage. Asterisk 22 lehnt die AOR dann ganz ab: Tischtelefone konnten sich nicht anmelden, und die Kontakt-Beschränkung auf das LAN (Feature 1, Nr. 1) war nie aktiv | mittel | Beide Optionen stehen jetzt in der Endpoint-Vorlage, wo Asterisk sie erwartet. Die PJSIP-ACL und die Proxmox-Firewall galten weiterhin |
+| 2 | **Gefunden:** `FILE(…,,,al)` erkennt das Zeilenformat aus der Datei und schreibt nichts, wenn `vp-trace.log` fehlt oder leer ist (nach Installation und nach jeder Rotation). Der Anruf-Weg blieb leer | niedrig | Format fest auf Unix (`FILE(…,,,al,u)`). Gegen Asterisk 22.5 mit fehlender und leerer Datei geprüft |
 
 ## Restrisiken aus Feature 1–2
 - Die Datacenter-Firewall muss in Proxmox aktiv sein, sonst greifen die CT-Regeln nicht. Das Script warnt nur und schaltet sie nicht selbst ein, um den Host-Zugang nicht zu gefährden.
