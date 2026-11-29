@@ -121,6 +121,13 @@ Hinweis zur Entwicklung: Ein Ersetzen per `sed` über die Shell ging beim Bau sc
 
 **Restrisiken:** Ob der Anbieter die angezeigte Nummer (CLIP no screening) annimmt, ist nicht prüfbar ohne echten Trunk. Die Angerufenen-Seite (Dial `U()`) ist nur im erzeugten Dialplan geprüft, nicht gegen ein echtes Asterisk.
 
+## Nachtest gegen Asterisk 22.5 (lokal)
+
+| # | Angriffsweg / Fehler | Risiko | Maßnahme |
+|---|---|---|---|
+| 1 | **Gefunden:** `contact_deny`/`contact_permit` standen in der AOR-Vorlage. Asterisk 22 lehnt die AOR dann ganz ab: Tischtelefone konnten sich nicht anmelden, und die Kontakt-Beschränkung auf das LAN (Feature 1, Nr. 1) war nie aktiv | mittel | Beide Optionen stehen jetzt in der Endpoint-Vorlage, wo Asterisk sie erwartet. Die PJSIP-ACL und die Proxmox-Firewall galten weiterhin |
+| 2 | **Gefunden:** `FILE(…,,,al)` erkennt das Zeilenformat aus der Datei und schreibt nichts, wenn `vp-trace.log` fehlt oder leer ist (nach Installation und nach jeder Rotation). Der Anruf-Weg blieb leer | niedrig | Format fest auf Unix (`FILE(…,,,al,u)`). Gegen Asterisk 22.5 mit fehlender und leerer Datei geprüft |
+
 ## Restrisiken aus Feature 1–2
 - Die Datacenter-Firewall muss in Proxmox aktiv sein, sonst greifen die CT-Regeln nicht. Das Script warnt nur und schaltet sie nicht selbst ein, um den Host-Zugang nicht zu gefährden.
 - Das selbstsignierte Zertifikat verleitet zum Wegklicken von Warnungen (MITM im LAN). Besser: eigene CA oder das Zertifikat auf den Clients importieren.
