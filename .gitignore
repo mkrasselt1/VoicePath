@@ -2,3 +2,4 @@ dev/demo-data/
 __pycache__/
 *.pyc
 .venv/
+dev/docker/ai.env

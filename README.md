@@ -15,6 +15,17 @@ python -m venv .venv
 (Linux/macOS: `.venv/bin/pip` bzw. `.venv/bin/python`.) Danach https://localhost:8443 öffnen, die Zertifikatswarnung bestätigen und mit `admin` / `Demo-Passwort-123` anmelden. Den 2FA-Code zeigt das Konsolenfenster alle 30 s an.
 Asterisk und KI laufen dabei nicht. Anrufe, Voicemail und KI-Gespräch sind erfundene Beispiele, „Deploy“ schreibt nur in `dev/demo-data/`. Mit `--reset` beginnt man von vorn. Die Demo lauscht nur auf 127.0.0.1 und wird nicht in den Container installiert.
 
+## Kompletter Testaufbau lokal (Docker, mit Asterisk und KI)
+Für Tests auf einem Linux-Rechner mit Docker, ohne Proxmox. Der Container ist privilegiert und nur zum Testen gedacht.
+```bash
+cp dev/docker/ai.env.example dev/docker/ai.env   # lokale KI und Test-Empfänger
+bash dev/docker/ai.sh up            # llama.cpp (Qwen2.5-3B) + Speaches (Whisper, Piper), nur CPU, ca. 7 GB
+bash dev/docker/notify-sink.sh up   # Test-SMTP :1025 und SMS-Webhook :9099 (docker logs -f vp-smtp / vp-sms)
+bash dev/docker/run.sh up           # Ubuntu 24.04 mit systemd, darin install/setup.sh
+```
+Danach `https://<Rechner-IP>:8443/` öffnen, das Einmal-Passwort für `admin` steht in der Ausgabe. SIP lauscht auf `<Rechner-IP>:5060/udp`, RTP auf 10000–10200/udp; auf dem Rechner darf nichts anderes Port 5060 belegen. Der SIP-Trunk ist ein Platzhalter. Echte Daten: `bash dev/docker/run.sh shell`, `/etc/voicepath/voicepath.env` bearbeiten, `systemctl restart voicepath-asterisk`. Code-Änderungen übernehmen: `bash dev/docker/run.sh update`.
+Ist `archive.ubuntu.com` nicht erreichbar, nutzt das Image `de.archive.ubuntu.com` (Build-Argument `UBUNTU_MIRROR`).
+
 ## Aufbau
 
 ```
