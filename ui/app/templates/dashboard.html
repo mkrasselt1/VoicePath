@@ -10,7 +10,7 @@
   </div>
   <div class="tile {% if st.trunk_registered %}good{% else %}bad{% endif %}">
     <span class="k">SIP-Anbieter</span>
-    <span class="v">{% if st.trunk_registered %}angemeldet{% else %}nicht angemeldet{% endif %}</span>
+    <span class="v">{% if user.role == 'admin' %}<a href="/trunk">{% endif %}{% if st.trunk_count and st.trunk_count > 1 %}{{ st.trunk_ok }} von {{ st.trunk_count }} angemeldet{% elif st.trunk_registered %}angemeldet{% else %}nicht angemeldet{% endif %}{% if user.role == 'admin' %}</a>{% endif %}</span>
   </div>
   <div class="tile"><span class="k">Laufende Gespräche</span><span class="v">{{ st.active_calls if st.active_calls is not none else '–' }}</span></div>
   <div class="tile {% if vm_new %}warn{% endif %}"><span class="k">Neue Voicemails</span><span class="v"><a href="/voicemail">{{ vm_new }}</a></span></div>

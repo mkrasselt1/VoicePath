@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}SIP-Anbieter{% endblock %}
+{% block head %}{% if st.pending and not editing %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
+{% block content %}
+<h1>SIP-Anbieter</h1>
+<p class="muted">Ein oder mehrere Zugänge nach draußen, gemischt möglich: Trunks (Anlagenanschluss mit Rufnummernblock) und Einzelkonten (eine Rufnummer mit eigener Anmeldung, z. B. Telekom oder sipgate). Eingehende Anrufe laufen über die angerufene Nummer in den passenden Eingang des Anrufablaufs. Nach draußen ruft das Konto an, dem die gewählte Absendernummer gehört, sonst das Hauptkonto.</p>
+
+{% if st.pending %}<p class="flash warn">Die letzte Änderung wird gerade übernommen …</p>{% endif %}
+{% if st.applied and not st.applied.ok %}<p class="flash err">Letzte Änderung ({{ st.applied.ts|dt }}) abgelehnt: {{ st.applied.error }}</p>{% endif %}
+{% if st.applied and st.applied.ok and st.applied.reload == 'restart' %}<p class="flash warn">Asterisk startet neu, sobald kein Gespräch mehr läuft (externe Adresse geändert).</p>{% endif %}
+{% if st.load_error %}<p class="flash err">Gespeicherte Zugangsdaten fehlerhaft: {{ st.load_error }}</p>{% endif %}
+{% if st.source == 'env' %}<p class="flash warn">Das Konto stammt noch aus /etc/voicepath/voicepath.env. Beim ersten Speichern hier übernimmt die Web-UI die Verwaltung, die SIP-Zeilen in der Datei werden danach nicht mehr gelesen.</p>{% endif %}
+
+<section class="card">
+  <table>
+    <thead><tr><th>Konto</th><th>Art</th><th>Rufnummer</th><th>SIP-Server / Benutzer</th><th>Anmeldung</th><th>SIP von</th><th></th></tr></thead>
+    <tbody>
+    {% for a in accounts %}
+      <tr>
+        <td><strong>{{ a.name }}</strong>{% if a.id == st.main %} <span class="pill good">Hauptkonto</span>{% endif %}</td>
+        <td>{{ 'Trunk' if a.mode == 'trunk' else 'Einzelkonto' }}</td>
+        <td>{{ a.own_number }}</td>
+        <td class="wrap-any">{{ a.registrar }}<br><span class="muted">{{ a.user }}{% if a.auth_user %} · {{ a.auth_user }}{% endif %}</span></td>
+        <td><span class="pill {{ a.reg[1] }}">{{ a.reg[0] }}</span></td>
+        <td class="wrap-any">{% if a.provider_nets %}{{ a.provider_nets|join(', ') }}
+          {% elif a.auto_nets %}{{ a.auto_nets|join(', ') }}<br><span class="muted">automatisch</span>
+          {% else %}<span class="pill warn">noch keine Adresse</span>{% endif %}</td>
+        <td class="actions">
+          <a href="/trunk?edit={{ a.id }}">Bearbeiten</a>
+          <form method="post" action="/trunk/register" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ a.id }}"><button>Neu anmelden</button>
+          </form>
+          {% if a.id != st.main %}
+          <form method="post" action="/trunk/main" class="inline" data-confirm="{{ a.name }} zum Hauptkonto machen? Tischtelefone und Agenten-Handys rufen dann darüber nach draußen.">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ a.id }}"><button>Als Hauptkonto</button>
+          </form>
+          {% endif %}
+          {% if a.id != st.main or accounts|length == 1 %}
+          <form method="post" action="/trunk/delete" class="inline" data-confirm="Konto {{ a.name }} löschen? Über die Nummer {{ a.own_number }} kommen dann keine Anrufe mehr an.">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ a.id }}"><button class="danger">Löschen</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}<tr><td colspan="7" class="muted">Noch kein SIP-Konto eingerichtet. Ohne Konto funktionieren nur interne Gespräche.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% if not editing and accounts|length < max_accounts %}<p><a href="/trunk?edit=new">+ Konto hinzufügen</a></p>{% endif %}
+</section>
+
+{% if editing %}
+<section class="card">
+  <h2>{% if editing.id %}Konto „{{ editing.name }}“ bearbeiten{% else %}Neues SIP-Konto{% endif %}</h2>
+  <form method="post" action="/trunk/save" class="stack" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="id" value="{{ editing.id }}">
+    <div class="grid">
+      <label>Name
+        <input name="name" required maxlength="40" value="{{ values.name }}" placeholder="z. B. Telekom Zentrale">
+      </label>
+      <label>Art des Anschlusses
+        <select name="mode">
+          {% for key, label in modes.items() %}
+          <option value="{{ key }}"{% if values.mode == key %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>SIP-Server (Registrar)
+        <input name="registrar" required maxlength="253" value="{{ values.registrar }}" placeholder="z. B. tel.t-online.de, sipgate.de">
+      </label>
+      <label>Outbound-Proxy <span class="muted">(optional)</span>
+        <input name="proxy" maxlength="253" value="{{ values.proxy }}" placeholder="nur wenn der Anbieter einen nennt">
+      </label>
+      <label>Benutzername / SIP-ID
+        <input name="user" required maxlength="64" value="{{ values.user }}" placeholder="z. B. 1234567e0 oder 03012345678">
+      </label>
+      <label>Anmeldename <span class="muted">(optional, falls abweichend)</span>
+        <input name="auth_user" maxlength="255" value="{{ values.auth_user }}" placeholder="z. B. E-Mail-Adresse bei der Telekom">
+      </label>
+      <label>SIP-Passwort
+        <input name="password" type="password" maxlength="128" autocomplete="new-password"
+               placeholder="{% if editing.password_set %}gespeichert, leer lassen = unverändert{% else %}Passwort{% endif %}">
+      </label>
+      <label>Eigene Rufnummer
+        <input name="own_number" required maxlength="16" pattern="\+49[0-9]{6,13}" value="{{ values.own_number }}" placeholder="+4930123456">
+      </label>
+      <label>Anbieter-Netze <span class="muted">(optional)</span>
+        <input name="provider_nets" maxlength="260" value="{{ values.provider_nets }}" placeholder="z. B. 217.10.64.0/20, 212.9.44.0/24">
+      </label>
+    </div>
+    <p class="muted"><strong>Trunk oder Einzelkonto:</strong> Beim Einzelkonto steht die SIP-ID als Absender im From (so verlangen es Telekom, sipgate und Co.), und jeder Anruf über dieses Konto gilt als Anruf auf seine Rufnummer. Beim Trunk kommt die angerufene Nummer vom Anbieter.</p>
+    <p class="muted"><strong>Anbieter-Netze:</strong> Nur von diesen Adressen nimmt VoicePath SIP von außen an. Beim Trunk stehen sie in den Unterlagen des Anbieters. Bleibt das Feld leer (bei Einzelkonten üblich), erlaubt VoicePath nur die Adressen, die Asterisk für den SIP-Server auflöst, und prüft das alle 10 Sekunden nach.</p>
+    <label>Ihr Passwort zur Bestätigung
+      <input name="confirm" type="password" required maxlength="256" autocomplete="current-password">
+    </label>
+    <div class="row"><button class="primary">Speichern und übernehmen</button> <a href="/trunk">Abbrechen</a></div>
+  </form>
+  <p class="muted">Das SIP-Passwort wird nie angezeigt und nicht in der Web-UI gespeichert. Der Apply-Dienst übernimmt es in seinen eigenen Bereich, auf den die Web-UI keinen Zugriff hat.</p>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Externe Adresse</h2>
+  <form method="post" action="/trunk/external" class="row wrap" data-confirm="Externe Adresse ändern? Asterisk startet dafür neu, sobald kein Gespräch mehr läuft.">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="external_address" maxlength="253" value="{{ st.external_address or '' }}" placeholder="leer = automatisch">
+    <button>Speichern</button>
+  </form>
+  <p class="muted">Öffentliche IP oder DynDNS-Name. Nur nötig, wenn VoicePath hinter NAT steht und Gespräche ohne Ton bleiben. Gilt für alle Konten.</p>
+</section>
+{% endblock %}

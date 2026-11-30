@@ -5,6 +5,7 @@ Wird von der Web-UI UND vom Apply-Dienst im Asterisk-Teil benutzt. Alles,
 was später in die Asterisk-Konfiguration gelangt, muss hier streng geprüft
 werden. Prüfungen immer mit fullmatch (ein "$" ließe ein Zeilenende durch).
 """
+import ipaddress
 import re
 
 
@@ -614,3 +615,86 @@ def validate_config(data):
         "recipients": recips,
         "flow": validate_flow(data.get("flow", {}), set(prompts), gids, dids_seen, lids, rids),
     }
+
+
+# ---------------------------------------------------------------- SIP-Anbieter (Trunk oder Einzelkonto)
+# Gilt in der UI (Formular) UND im Apply-Dienst, der daraus trunk.conf erzeugt. Jeder Wert landet
+# als "schlüssel=wert" in pjsip.conf: kein Zeilenumbruch, kein ";" (Kommentar), kein "\\".
+TRUNK_MODES = {"trunk": "Trunk (Anlagenanschluss)", "account": "Einzelkonto (eine Rufnummer)"}
+RE_HOST = re.compile(r"(?=.{1,253}\Z)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*")
+RE_SIPUSER = re.compile(r"[A-Za-z0-9._+\-]{1,64}")
+RE_AUTHUSER = re.compile(r"[A-Za-z0-9._+\-]{1,64}(@[A-Za-z0-9.\-]{1,190})?")  # Telekom: E-Mail-Adresse
+# Druckbares ASCII ohne Leerzeichen, ";" und "\\"
+RE_SECRET = re.compile(r"[\x21-\x3a\x3c-\x5b\x5d-\x7e]{6,128}")
+RE_E164 = re.compile(r"\+49[0-9]{6,13}")
+TRUNK_MAX_NETS = 20
+
+
+def parse_nets(value, what="Anbieter-Netze"):
+    """Komma-/Leerzeichen-getrennte IPv4-Netze. Leer ist erlaubt (dann automatisch, siehe Apply-Dienst)."""
+    if isinstance(value, str):
+        value = [p for p in re.split(r"[,\s]+", value) if p]
+    need(isinstance(value, list) and len(value) <= TRUNK_MAX_NETS, f"{what}: höchstens {TRUNK_MAX_NETS} Einträge")
+    out = []
+    for part in value:
+        need(isinstance(part, str) and re.fullmatch(r"[0-9./]{7,18}", part) is not None,
+             f"{what}: „{str(part)[:20]}“ ist kein IPv4-Netz")
+        try:
+            net = ipaddress.ip_network(part, strict=False)
+        except ValueError:
+            raise Invalid(f"{what}: „{part}“ ist kein gültiges Netz")
+        need(net.version == 4 and net.prefixlen >= 8, f"{what}: Netz {net} nicht erlaubt (nur IPv4, mind. /8)")
+        if str(net) not in out:
+            out.append(str(net))
+    return out
+
+
+TRUNK_MAX_ACCOUNTS = 10
+
+
+def validate_account(d, password_required=True):
+    """Prüft ein SIP-Konto (Trunk oder Einzelkonto). Gibt ein bereinigtes Wörterbuch zurück."""
+    need(isinstance(d, dict), "Zugangsdaten ungültig")
+    mode = d.get("mode", "trunk")
+    need(isinstance(mode, str) and mode in TRUNK_MODES, "Art des Anschlusses ungültig")
+    out = {
+        "id": as_int(d.get("id"), 1, 99, "Konto-Nummer"),
+        "name": as_str(d.get("name"), RE_NAME, "Name des Kontos"),
+        "mode": mode,
+        "registrar": as_str(d.get("registrar"), RE_HOST, "SIP-Server"),
+        "proxy": as_str(d.get("proxy", ""), RE_HOST, "Outbound-Proxy", optional=True),
+        "user": as_str(d.get("user"), RE_SIPUSER, "Benutzername/SIP-ID (nur Buchstaben, Ziffern, . _ + -)"),
+        "auth_user": as_str(d.get("auth_user", ""), RE_AUTHUSER, "Anmeldename", optional=True),
+        "own_number": as_str(d.get("own_number"), RE_E164, "Eigene Rufnummer (Format +49…)"),
+        "provider_nets": parse_nets(d.get("provider_nets", [])),
+    }
+    pw = d.get("password", "")
+    if pw in ("", None) and not password_required:
+        out["password"] = ""
+    else:
+        out["password"] = as_str(pw, RE_SECRET, "Passwort (6–128 Zeichen, ohne Leerzeichen, ; und \\)")
+    return out
+
+
+def validate_trunks(d, password_required=True):
+    """Alle SIP-Konten: {"accounts": [...], "main": id, "external_address": ""}.
+    "main" ist das Hauptkonto: darüber gehen Tischtelefone, Handys der Agenten und Notrufe raus."""
+    need(isinstance(d, dict), "SIP-Konten ungültig")
+    acc_in = d.get("accounts", [])
+    need(isinstance(acc_in, list) and len(acc_in) <= TRUNK_MAX_ACCOUNTS,
+         f"Höchstens {TRUNK_MAX_ACCOUNTS} SIP-Konten")
+    accounts, ids, numbers, logins = [], set(), set(), set()
+    for a in acc_in:
+        acc = validate_account(a, password_required)
+        need(acc["id"] not in ids, "Konto-Nummer doppelt")
+        need(acc["own_number"] not in numbers, f"Rufnummer {acc['own_number']} gehört schon zu einem anderen Konto")
+        login = (acc["registrar"].lower(), acc["user"])
+        need(login not in logins, f"{acc['name']}: dieses Konto ist schon eingetragen")
+        ids.add(acc["id"])
+        numbers.add(acc["own_number"])
+        logins.add(login)
+        accounts.append(acc)
+    main = d.get("main", accounts[0]["id"] if accounts else 0)
+    need(type(main) is int and (main in ids or (main == 0 and not accounts)), "Hauptkonto ungültig")
+    return {"accounts": sorted(accounts, key=lambda x: x["id"]), "main": main,
+            "external_address": as_str(d.get("external_address", ""), RE_HOST, "Externe Adresse", optional=True)}

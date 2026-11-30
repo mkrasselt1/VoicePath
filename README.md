@@ -23,7 +23,7 @@ bash dev/docker/ai.sh up            # llama.cpp (Qwen2.5-3B) + Speaches (Whisper
 bash dev/docker/notify-sink.sh up   # Test-SMTP :1025 und SMS-Webhook :9099 (docker logs -f vp-smtp / vp-sms)
 bash dev/docker/run.sh up           # Ubuntu 24.04 mit systemd, darin install/setup.sh
 ```
-Danach `https://<Rechner-IP>:8443/` öffnen, das Einmal-Passwort für `admin` steht in der Ausgabe. SIP lauscht auf `<Rechner-IP>:5060/udp`, RTP auf 10000–10200/udp; auf dem Rechner darf nichts anderes Port 5060 belegen. Der SIP-Trunk ist ein Platzhalter. Echte Daten: `bash dev/docker/run.sh shell`, `/etc/voicepath/voicepath.env` bearbeiten, `systemctl restart voicepath-asterisk`. Code-Änderungen übernehmen: `bash dev/docker/run.sh update`.
+Danach `https://<Rechner-IP>:8443/` öffnen, das Einmal-Passwort für `admin` steht in der Ausgabe. SIP lauscht auf `<Rechner-IP>:5060/udp`, RTP auf 10000–10200/udp; auf dem Rechner darf nichts anderes Port 5060 belegen. Der SIP-Trunk ist ein Platzhalter. Echte Zugangsdaten in der Web-UI unter **System → SIP-Anbieter** eintragen. Code-Änderungen übernehmen: `bash dev/docker/run.sh update`.
 Ist `archive.ubuntu.com` nicht erreichbar, nutzt das Image `de.archive.ubuntu.com` (Build-Argument `UBUNTU_MIRROR`).
 
 ## Aufbau
@@ -55,7 +55,7 @@ Das Script fragt nach Container-ID, Speicher, fester IP, LAN-Netz, Admin-Netz un
 1. Es lädt das Ubuntu-24.04-Template und legt einen unprivilegierten LXC an (`nesting=1`, nötig für die systemd-Härtung).
 2. Es schreibt `/etc/pve/firewall/<CTID>.fw`: alles verboten außer SIP/RTP aus LAN und vom Anbieter sowie 443 aus dem Admin-Netz.
    **Die Datacenter-Firewall muss eingeschaltet sein**, sonst greifen die Regeln nicht.
-3. Es überträgt die Zugangsdaten nach `/etc/voicepath/voicepath.env` (root, 600) und installiert alles mit [install/setup.sh](install/setup.sh).
+3. Es überträgt die Zugangsdaten nach `/etc/voicepath/voicepath.env` (root, 600) und installiert alles mit [install/setup.sh](install/setup.sh). Die SIP-Daten dort sind nur Startwerte: Sobald in der Web-UI unter **SIP-Anbieter** gespeichert wurde, gelten die Daten aus der UI.
 4. Am Ende gibt es das **Einmal-Passwort für `admin`** aus. Beim ersten Login muss man das Passwort ändern und die 2FA einrichten.
 
 Update: `bash proxmox/voicepath-lxc.sh update <CTID>` (legt vorher einen Snapshot an).
@@ -63,12 +63,17 @@ Update: `bash proxmox/voicepath-lxc.sh update <CTID>` (legt vorher einen Snapsho
 Konsole: `pct enter <CTID>`. SSH ist abgeschaltet.
 
 ## Erste Schritte in der Web-UI
+0. **SIP-Anbieter (System → SIP-Anbieter):** Ein oder mehrere Konten, gemischt aus **Trunk** (Anlagenanschluss mit Rufnummernblock) und **Einzelkonto** (eine Rufnummer mit eigener Anmeldung, z. B. Telekom-Anschluss oder sipgate basic). Je Konto: SIP-Server, optional Outbound-Proxy, Benutzername/SIP-ID, optional abweichender Anmeldename (bei der Telekom meist die E-Mail-Adresse), Passwort, eigene Rufnummer und optional die Anbieter-Netze. Ohne Netze nimmt VoicePath SIP nur von den Adressen an, die Asterisk für den SIP-Server auflöst. Speichern verlangt das eigene Passwort, das SIP-Passwort wird nie wieder angezeigt. Die Seite zeigt je Konto, ob die Anmeldung beim Anbieter klappt.
+   - **Eingehend:** Ein Einzelkonto zählt immer als Anruf auf seine eigene Rufnummer, beim Trunk kommt die angerufene Nummer vom Anbieter. Im Anrufablauf bekommt jede Nummer bei Bedarf einen eigenen „Eingang (Nummer)“.
+   - **Ausgehend:** Das **Hauptkonto** nehmen Tischtelefone, Agenten-Handys und Notrufe. „Anruf nach draußen“ im Ablauf nimmt das Konto, dem die gewählte Absendernummer gehört; mit „Anrufernummer weitergeben“ das Konto, über das der Anruf kam.
+   - **Proxmox-Firewall:** Sie liegt außerhalb des Containers und wird von der UI bewusst nicht verändert. Für ein neues Konto bei einem anderen Anbieter dessen SIP- und RTP-Netze in `/etc/pve/firewall/<CTID>.fw` ergänzen. Ohne Regel klappt es meist trotzdem, weil die Firewall Antworten auf die Registrierung durchlässt, aber der Ton kann in den ersten Sekunden fehlen.
+   - Änderungen gelten nach wenigen Sekunden ohne Unterbrechung. Nur die **externe Adresse** (für NAT) braucht einen Asterisk-Neustart, der wartet, bis kein Gespräch mehr läuft.
 1. **Telefone:** Tischtelefone anlegen. Das SIP-Passwort wird nur einmal angezeigt.
 2. **Agenten:** Name, Mobilnummer und/oder Tischtelefon. Agenten werden an- und abgemeldet (auch durch Dispo-Benutzer).
 3. **Rufgruppen:** Wer bei welcher Gruppe klingelt, z. B. „Tag“ und „Bereitschaft Nacht“.
 4. **Ansagen:** Begrüßung, Wartehinweis, Voicemail-Hinweis und die **Handy-Bestätigung** („Hotline-Anruf, bitte 1 drücken“) hochladen. Jedes Audioformat geht, der Browser wandelt in Telefonqualität um.
 5. **Anrufablauf (Editor wie Node-RED):** Knoten aus der Palette auf die Fläche ziehen, vom Punkt rechts eine Linie auf den nächsten Knoten ziehen, rechts die Eigenschaften einstellen. **Entwurf speichern**, dann **Deploy**. Alte Versionen lassen sich wieder laden.
-   **Mehrere Rufnummern:** „Eingang (Nummer)“ aus der Palette ziehen, die angerufene Nummer eintragen (`+4930…`, `030…` oder `0049…`, alle Schreibweisen werden erkannt) und mit dem ersten Knoten verbinden. So bekommt z. B. die Pannenhotline einen anderen Ablauf als das Büro. Anrufe auf Nummern ohne eigenen Eingang starten bei „Alle anderen Nummern“. Die Nummern müssen beim Anbieter auf denselben Trunk geschaltet sein.
+   **Mehrere Rufnummern:** „Eingang (Nummer)“ aus der Palette ziehen, die angerufene Nummer eintragen (`+4930…`, `030…` oder `0049…`, alle Schreibweisen werden erkannt) und mit dem ersten Knoten verbinden. So bekommt z. B. die Pannenhotline einen anderen Ablauf als das Büro. Anrufe auf Nummern ohne eigenen Eingang starten bei „Alle anderen Nummern“. Die Nummern können auf einem Trunk liegen oder als einzelne Konten unter **SIP-Anbieter** eingetragen sein.
    Knoten: Ansage, Rufgruppe, Zeitsteuerung, Tastenauswahl, Tag setzen, Bedingung (Tag vorhanden / Nummer beginnt mit / Anrufer anonym / auf Rufnummern-Liste / Gruppe besetzt), KI-Aufnahme, KI-Entscheidung, KI-Gespräch, Voicemail, Auflegen. Ein offener Ausgang bedeutet Auflegen, außer bei KI-Knoten: Dort führt er zum **Mensch-Fallback** (im Editor orange markiert).
 6. **Anrufe:** Jeder Anruf mit Zeitverlauf (wer klingelte, wer nahm ab, wessen Mailbox ging ran), dem hervorgehobenen Weg im Graph, den Tags und gegebenenfalls dem KI-Gespräch. Über die Tags lässt sich filtern.
 

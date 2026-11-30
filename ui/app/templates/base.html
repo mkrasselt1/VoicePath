@@ -49,7 +49,7 @@
       <span class="nav-sep" aria-hidden="true"></span>
       {{ menu(path, 'Team', 'team', [('/agents', 'Agenten', 'An-/abmelden, Nummern'), ('/groups', 'Rufgruppen', 'Wer wo klingelt'), ('/phones', 'Tischtelefone', 'SIP-Zugänge'), ('/lists', 'Rufnummern-Listen', 'Bekannte Anrufer für Weichen')]) }}
       {{ menu(path, 'Ablauf', 'flow', [('/flow', 'Anrufablauf', 'Editor, Eingänge, Deploy'), ('/prompts', 'Ansagen', 'Datei, Aufnahme, Text'), ('/destinations', 'Ziele nach draußen', 'Erlaubte Nummern für den Ablauf'), ('/recipients', 'Empfänger', 'E-Mail/SMS für Aufnahmen'), ('/ai', 'KI', 'Status, Voicemail-Auswertung')]) }}
-      {{ menu(path, 'System', 'system', [('/settings', 'Einstellungen', 'Kanäle, Limits, Fallback'), ('/users', 'Benutzer', 'Zugänge, Rollen, 2FA'), ('/audit', 'Protokoll', 'Änderungen, Sicherheit')]) }}
+      {{ menu(path, 'System', 'system', [('/trunk', 'SIP-Anbieter', 'Zugangsdaten, Anmeldestatus'), ('/settings', 'Einstellungen', 'Kanäle, Limits, Fallback'), ('/users', 'Benutzer', 'Zugänge, Rollen, 2FA'), ('/audit', 'Protokoll', 'Änderungen, Sicherheit')]) }}
     {% else %}
       {{ link(path, '/agents', 'Agenten', 'team') }}
     {% endif %}

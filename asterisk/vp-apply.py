@@ -31,6 +31,13 @@ OUT = os.environ.get("VP_ASTERISK_OUT", "/etc/asterisk/voicepath")
 SOUNDS = os.environ.get("VP_SOUNDS", "/var/lib/voicepath/sounds")
 TRACE = os.environ.get("VP_TRACE", "/var/log/asterisk/vp-trace.log")
 AI_DIR = os.environ.get("VP_AI_DIR", "/var/lib/voicepath/ai")
+# SIP-Anbieter: die UI legt einen Auftrag in control/trunk ab (nur UI schreibt, nur Apply liest und löscht).
+# Die geprüften Zugangsdaten liegen danach nur hier (asterisk, 700/600). Ohne diese Datei gelten die
+# Startwerte aus /etc/voicepath/voicepath.env.
+TRUNK_INBOX = os.path.join(CONTROL, "trunk", "request.json")
+TRUNK_STORE = os.path.join(os.environ.get("VP_TRUNK_DIR", "/var/lib/voicepath/trunk"), "trunk.json")
+TRUNK_AUTO = os.path.join(os.path.dirname(TRUNK_STORE), "auto-nets.json")
+TRUNK_STATUS = os.path.join(CONTROL, "status", "trunk.json")
 REC_DIR = os.environ.get("VP_REC_DIR", "/var/spool/asterisk/voicepath-rec")
 RE_REC = re.compile(r"[0-9]{6,12}\.[0-9]{1,9}-n[0-9]{1,6}\.wav")
 REC_RETENTION = {"days": 30}
@@ -41,12 +48,8 @@ _spec = importlib.util.spec_from_file_location("vpschema", os.path.join(OPT, "ui
 S = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(S)
 Invalid, need = S.Invalid, S.need
+RE_HOST, RE_SIPUSER, RE_SECRET, RE_E164 = S.RE_HOST, S.RE_SIPUSER, S.RE_SECRET, S.RE_E164
 
-RE_HOST = re.compile(r"(?=.{1,253}\Z)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*")
-RE_SIPUSER = re.compile(r"[A-Za-z0-9._+\-]{1,64}")
-# Ohne ; (Kommentar in Asterisk-Konfig), Anführungszeichen, \ ` $ und Leerzeichen
-RE_SECRET = re.compile(r"[A-Za-z0-9!#%&()*+,\-./:<=>?@\[\]^_{|}~]{8,128}")
-RE_E164 = re.compile(r"\+49[0-9]{6,13}")
 RE_PIN = re.compile(r"[0-9]{6,12}")
 
 
@@ -79,13 +82,13 @@ def write_atomic(path, data, mode=0o640):
     os.replace(tmp, path)
 
 
-def write_if_changed(path, text):
+def write_if_changed(path, text, mode=0o640):
     try:
         if read_nofollow(path, 10_000_000).decode("utf-8") == text:
             return False
     except (FileNotFoundError, Invalid):
         pass
-    write_atomic(path, text)
+    write_atomic(path, text, mode)
     return True
 
 
@@ -100,34 +103,137 @@ def env(name, rx=None, required=True):
 
 
 def cidrs(name, required=True):
-    out = []
-    for part in [p.strip() for p in env(name, required=required).split(",") if p.strip()]:
-        try:
-            net = ipaddress.ip_network(part, strict=False)
-        except ValueError:
-            raise Invalid(f"{name}: „{part}“ ist kein gültiges Netz")
-        need(net.version == 4 and net.prefixlen >= 8, f"{name}: Netz {net} nicht erlaubt (nur IPv4, mind. /8)")
-        out.append(str(net))
+    out = S.parse_nets(env(name, required=required), name)
     need(out or not required, f"{name} ist leer")
     return out
 
 
-def render_static():
-    reg = env("SIP_REGISTRAR", RE_HOST)
-    user = env("SIP_USER", RE_SIPUSER)
-    pw = env("SIP_PASSWORD", RE_SECRET)
-    own = env("OWN_NUMBER", RE_E164)
-    pin = env("VM_PIN", RE_PIN)
-    lan = cidrs("LAN_NET")
-    prov = cidrs("PROVIDER_NETS")
-    ext = env("EXTERNAL_ADDRESS", RE_HOST, required=False)
+# ---------------------------------------------------------------- SIP-Anbieter (mehrere Konten)
+# Jedes Konto wird ein eigener PJSIP-Satz sip<id>-auth/-reg, sip<id> (aor, endpoint, identify).
+# Das Hauptkonto steht in TRUNK: darüber gehen Tischtelefone, Agenten-Handys und Notrufe raus.
+TRUNK_STATE = {"auto_nets": {}, "applied": None, "source": "none"}
 
+
+def ep_name(acc):
+    return f"sip{acc['id']}"
+
+
+def empty_trunks():
+    return {"accounts": [], "main": 0, "external_address": ""}
+
+
+def load_trunks():
+    """Konten aus der UI-Ablage, sonst Startwerte aus voicepath.env, sonst leer (noch nicht eingerichtet)."""
+    if os.path.lexists(TRUNK_STORE):
+        TRUNK_STATE["source"] = "ui"
+        return S.validate_trunks(json.loads(read_nofollow(TRUNK_STORE, 200_000)))
+    if not os.environ.get("SIP_REGISTRAR"):
+        TRUNK_STATE["source"] = "none"
+        return empty_trunks()
+    TRUNK_STATE["source"] = "env"
+    return S.validate_trunks({"main": 1, "external_address": env("EXTERNAL_ADDRESS", RE_HOST, required=False),
+                              "accounts": [{
+                                  "id": 1, "name": "Hauptanschluss",
+                                  "mode": os.environ.get("SIP_MODE", "trunk"),
+                                  "registrar": env("SIP_REGISTRAR", RE_HOST),
+                                  "proxy": env("SIP_PROXY", RE_HOST, required=False),
+                                  "user": env("SIP_USER", RE_SIPUSER),
+                                  "auth_user": env("SIP_AUTH_USER", S.RE_AUTHUSER, required=False),
+                                  "password": env("SIP_PASSWORD", RE_SECRET),
+                                  "own_number": env("OWN_NUMBER", RE_E164),
+                                  "provider_nets": os.environ.get("PROVIDER_NETS", "")}]})
+
+
+def load_auto_nets():
+    """Zuletzt aufgelöste Anbieter-Adressen je Konto, damit eingehende Anrufe direkt nach dem Start gehen."""
+    out = {}
+    try:
+        data = json.loads(read_nofollow(TRUNK_AUTO, 20_000))
+        if isinstance(data, dict):
+            for k, v in data.items():
+                if re.fullmatch(r"[0-9]{1,2}", k):
+                    out[int(k)] = S.parse_nets(v, "Automatische Anbieter-Adressen")
+    except (FileNotFoundError, Invalid, ValueError, OSError):
+        out = {}
+    TRUNK_STATE["auto_nets"] = out
+    return out
+
+
+def account_nets(acc, auto_nets):
+    return acc["provider_nets"] or list(auto_nets.get(acc["id"], []))
+
+
+def render_account(a):
+    e, reg, user = ep_name(a), a["registrar"], a["user"]
+    proxy = f"outbound_proxy=sip:{a['proxy']}\\;lr\n" if a["proxy"] else ""
+    # Einzelkonto: Anbieter erwartet die SIP-ID im From (sonst 403). Beim Trunk bleibt die Absendernummer im From.
+    from_user = f"from_user={user}\n" if a["mode"] == "account" else ""
+    # Einzelkonto = genau eine Rufnummer: sie ist der Eingang (VP_ACC_DID), egal was im To steht
+    acc_did = f"set_var=VP_ACC_DID={a['own_number']}\n" if a["mode"] == "account" else ""
+    matches = "\n".join([f"match={reg}"] + [f"match={n}" for n in a["provider_nets"]])
+    return f"""
+; ---- Konto {a['id']}: {a['name']}
+[{e}-auth]
+type=auth
+auth_type=userpass
+username={a["auth_user"] or user}
+password={a["password"]}
+
+[{e}-reg]
+type=registration
+transport=transport-udp
+outbound_auth={e}-auth
+server_uri=sip:{reg}
+client_uri=sip:{user}@{reg}
+contact_user={user}
+{proxy}retry_interval=60
+forbidden_retry_interval=600
+expiration=300
+line=yes
+endpoint={e}
+
+[{e}]
+type=aor
+contact=sip:{reg}
+{proxy}qualify_frequency=60
+
+[{e}]
+type=endpoint
+transport=transport-udp
+context=from-trunk
+disallow=all
+allow=alaw,ulaw,g722
+outbound_auth={e}-auth
+aors={e}
+from_domain={reg}
+{from_user}{proxy}direct_media=no
+rtp_symmetric=yes
+force_rport=yes
+rewrite_contact=yes
+dtmf_mode=rfc4733
+trust_id_inbound=yes
+send_pai=no
+send_rpid=no
+set_var=VP_ACC_USER={user}
+{acc_did}
+[{e}]
+type=identify
+endpoint={e}
+{matches}
+"""
+
+
+def render_trunk(t, lan, auto_nets=None):
+    """trunk.conf: Transport, ACL (LAN + Anbieter aller Konten) und je Konto ein PJSIP-Satz."""
+    auto_nets = auto_nets or {}
+    ext = t["external_address"]
+    prov = []
+    for a in t["accounts"]:
+        prov += [n for n in account_nets(a, auto_nets) if n not in prov and n not in lan]
     permits = "\n".join(f"permit={n}" for n in lan + prov)
     local = "\n".join(f"local_net={n}" for n in lan)
     extern = f"external_media_address={ext}\nexternal_signaling_address={ext}\n" if ext else ""
-    matches = "\n".join([f"match={reg}"] + [f"match={n}" for n in prov])
-
-    trunk = f"""; automatisch erzeugt aus voicepath.env – nicht von Hand bearbeiten
+    head = f"""; automatisch erzeugt vom Apply-Dienst – nicht von Hand bearbeiten
 [global]
 type=global
 user_agent=PBX
@@ -143,64 +249,181 @@ type=transport
 protocol=udp
 bind=0.0.0.0:5060
 {local}
-{extern}
-[trunk-auth]
-type=auth
-auth_type=userpass
-username={user}
-password={pw}
+{extern}"""
+    return head + "".join(render_account(a) for a in t["accounts"])
 
-[trunk-reg]
-type=registration
-transport=transport-udp
-outbound_auth=trunk-auth
-server_uri=sip:{reg}
-client_uri=sip:{user}@{reg}
-contact_user={user}
-retry_interval=60
-forbidden_retry_interval=600
-expiration=300
-line=yes
-endpoint=trunk
 
-[trunk]
-type=aor
-contact=sip:{reg}
-qualify_frequency=60
+def render_env_globals(t):
+    main = next((a for a in t["accounts"] if a["id"] == t["main"]), None)
+    g = ["; automatisch erzeugt – nicht von Hand bearbeiten",
+         f"OWN_NUMBER={main['own_number'] if main else ''}",
+         f"TRUNK={ep_name(main) if main else 'none'}",
+         f"TRUNK_DOMAIN={main['registrar'] if main else 'invalid.invalid'}",
+         f"VP_SOUNDS={SOUNDS}", f"VP_TRACE={TRACE}", f"VP_AI_DIR={AI_DIR}", f"VP_REC_DIR={REC_DIR}"]
+    for a in t["accounts"]:
+        e = ep_name(a)
+        # Absendernummer -> Konto (Anruf nach draußen), Konto -> eigene Nummer/Domain (P-Asserted-Identity)
+        g += [f"VP_EP_{a['own_number'][1:]}={e}", f"VP_EPNUM_{e}={a['own_number']}", f"VP_EPDOM_{e}={a['registrar']}"]
+    return "\n".join(g) + "\n"
 
-[trunk]
-type=endpoint
-transport=transport-udp
-context=from-trunk
-disallow=all
-allow=alaw,ulaw,g722
-outbound_auth=trunk-auth
-aors=trunk
-from_domain={reg}
-direct_media=no
-rtp_symmetric=yes
-force_rport=yes
-rewrite_contact=yes
-dtmf_mode=rfc4733
-trust_id_inbound=yes
-send_pai=no
-send_rpid=no
 
-[trunk]
-type=identify
-endpoint=trunk
-{matches}
-"""
-    env_globals = (
-        "; automatisch erzeugt – nicht von Hand bearbeiten\n"
-        f"OWN_NUMBER={own}\nTRUNK=trunk\nTRUNK_DOMAIN={reg}\nTRUNK_USER={user}\n"
-        f"VP_SOUNDS={SOUNDS}\nVP_TRACE={TRACE}\nVP_AI_DIR={AI_DIR}\nVP_REC_DIR={REC_DIR}\n"
-    )
-    for d in (OUT,):
-        os.makedirs(d, exist_ok=True)
-    write_if_changed(os.path.join(OUT, "trunk.conf"), trunk)
-    write_if_changed(os.path.join(OUT, "env-globals.conf"), env_globals)
+def render_static(t=None, auto_nets=None):
+    """Schreibt trunk.conf, env-globals.conf und die Voicemail-Box. True, wenn sich etwas geändert hat."""
+    if t is None:
+        t = load_trunks()
+        auto_nets = load_auto_nets()
+    pin = env("VM_PIN", RE_PIN)
+    lan = cidrs("LAN_NET")
+    os.makedirs(OUT, exist_ok=True)
+    changed = write_if_changed(os.path.join(OUT, "trunk.conf"), render_trunk(t, lan, auto_nets), 0o640)
+    changed |= write_if_changed(os.path.join(OUT, "env-globals.conf"), render_env_globals(t))
     write_if_changed(os.path.join(OUT, "voicemail-boxes.conf"), f"100 => {pin},Hotline\n")
+    return changed
+
+
+def _transport_part(path):
+    try:
+        text = read_nofollow(path, 1_000_000).decode("utf-8")
+    except (FileNotFoundError, Invalid):
+        return ""
+    return text.split("\n; ---- Konto")[0].split("[transport-udp]")[-1]
+
+
+def reload_trunk(old_transport):
+    """Neue trunk.conf aktivieren. Transport-Änderungen (externe Adresse, LAN) verlangen einen Neustart."""
+    if old_transport and _transport_part(os.path.join(OUT, "trunk.conf")) != old_transport:
+        rx("core restart when convenient")  # wartet, bis keine Gespräche mehr laufen
+        return "restart"
+    rx("module reload res_pjsip.so")
+    rx("module reload res_pjsip_outbound_registration.so")
+    rx("dialplan reload")
+    return "reload"
+
+
+def change_trunks(t, req):
+    """Wendet einen Auftrag der UI auf die Konten an und gibt die neue (ungeprüfte) Fassung zurück."""
+    action = req.get("action")
+    accounts = [dict(a) for a in t["accounts"]]
+    new = {"accounts": accounts, "main": t["main"], "external_address": t["external_address"]}
+    if action == "save":
+        acc = S.validate_account(req.get("account"), password_required=False)
+        old = next((a for a in accounts if a["id"] == acc["id"]), None)
+        if not acc["password"]:  # leer = altes Passwort behalten
+            need(old is not None and old["password"], f"{acc['name']}: Passwort fehlt")
+            acc["password"] = old["password"]
+        if old:
+            accounts[accounts.index(old)] = acc
+        else:
+            accounts.append(acc)
+        if not new["main"]:
+            new["main"] = acc["id"]
+    elif action == "delete":
+        aid = req.get("account_id")
+        need(any(a["id"] == aid for a in accounts), "Konto existiert nicht")
+        need(aid != new["main"] or len(accounts) == 1, "Das Hauptkonto kann erst gelöscht werden, wenn ein anderes Hauptkonto ist")
+        new["accounts"] = [a for a in accounts if a["id"] != aid]
+        if not new["accounts"]:
+            new["main"] = 0
+    elif action == "main":
+        need(any(a["id"] == req.get("account_id") for a in accounts), "Konto existiert nicht")
+        new["main"] = req["account_id"]
+    elif action == "external":
+        new["external_address"] = req.get("external_address", "")
+    else:
+        raise Invalid("Auftrag ungültig")
+    return new
+
+
+def process_trunk_request():
+    """Auftrag der UI übernehmen. Die Auftragsdatei wird sofort gelöscht (enthält evtl. ein Passwort)."""
+    if not os.path.lexists(TRUNK_INBOX):
+        return
+    res = {"ts": time.time(), "ok": False, "error": "", "id": "", "action": ""}
+    try:
+        try:
+            raw = read_nofollow(TRUNK_INBOX, 20_000)
+        finally:
+            try:
+                os.remove(TRUNK_INBOX)
+            except FileNotFoundError:
+                pass
+        req = json.loads(raw)
+        need(isinstance(req, dict), "Auftrag ungültig")
+        rid = req.get("id", "")
+        res["id"] = rid if isinstance(rid, str) and re.fullmatch(r"[0-9a-f]{16}", rid) else ""
+        action = req.get("action")
+        need(action in ("save", "delete", "main", "external", "register"), "Auftrag ungültig")
+        res["action"] = action
+        t = load_trunks()
+        if action == "register":
+            for a in t["accounts"]:
+                if req.get("account_id") in (None, a["id"]):
+                    rx(f"pjsip send unregister {ep_name(a)}-reg")
+                    rx(f"pjsip send register {ep_name(a)}-reg")
+            res["ok"] = True
+            return
+        new = S.validate_trunks(change_trunks(t, req))
+        os.makedirs(os.path.dirname(TRUNK_STORE), exist_ok=True)
+        old_transport = _transport_part(os.path.join(OUT, "trunk.conf"))
+        write_atomic(TRUNK_STORE, json.dumps(new), 0o600)
+        TRUNK_STATE["source"] = "ui"
+        # Geänderter SIP-Server oder feste Netze: alte automatische Adressen verwerfen und neu auflösen lassen
+        old_by_id = {a["id"]: a for a in t["accounts"]}
+        auto = {aid: nets for aid, nets in TRUNK_STATE["auto_nets"].items()
+                if aid in old_by_id and any(a["id"] == aid and not a["provider_nets"]
+                                            and a["registrar"] == old_by_id[aid]["registrar"] for a in new["accounts"])}
+        TRUNK_STATE["auto_nets"] = auto
+        save_auto_nets(auto)
+        render_static(new, auto)
+        res["reload"] = reload_trunk(old_transport)
+        res["ok"] = True
+    except (Invalid, ValueError, RecursionError, OSError) as e:
+        res["error"] = str(e)[:300]
+    finally:
+        TRUNK_STATE["applied"] = res
+
+
+def save_auto_nets(auto):
+    try:
+        write_atomic(TRUNK_AUTO, json.dumps({str(k): v for k, v in auto.items()}), 0o600)
+    except OSError:
+        pass
+
+
+RE_IDENT_MATCH = re.compile(r"Match:\s+([0-9]{1,3}(?:\.[0-9]{1,3}){3})(?:/(?:32|255\.255\.255\.255))?\b")
+
+
+def resolved_ips(acc):
+    out = rx(f"pjsip show identify {ep_name(acc)}")
+    ips = set()
+    for ip in RE_IDENT_MATCH.findall(out):
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        if addr.version == 4 and not (addr.is_unspecified or addr.is_loopback or addr.is_multicast):
+            ips.add(f"{ip}/32")
+    return sorted(ips)
+
+
+def refresh_auto_nets(t):
+    """Konten ohne eingetragene Anbieter-Netze: SIP nur von den Adressen erlauben, die Asterisk für den
+    SIP-Server auflöst (identify match=<registrar>, inkl. SRV). Der Apply-Dienst selbst hat kein Netz."""
+    auto = dict(TRUNK_STATE["auto_nets"])
+    for a in t["accounts"]:
+        if a["provider_nets"]:
+            auto.pop(a["id"], None)
+            continue
+        ips = resolved_ips(a)
+        if ips:
+            auto[a["id"]] = ips
+    auto = {k: v for k, v in auto.items() if any(a["id"] == k for a in t["accounts"])}
+    if auto == TRUNK_STATE["auto_nets"]:
+        return
+    TRUNK_STATE["auto_nets"] = auto
+    save_auto_nets(auto)
+    if render_static(t, auto):
+        rx("module reload res_pjsip.so")
 
 
 # ---------------------------------------------------------------- Dynamisch (aus der UI)
@@ -355,8 +578,9 @@ def render_flow(flow):
             d = n["destination"]
             L += [" same => n,Gosub(vp-out-check,s,1)",
                   ' same => n,GotoIf($["${VP_OUT_OK}" != "1"]?fail)',
+                  f" same => n,Gosub(vp-out-ep,s,1({S.did_canonical(cli) if cli not in ('caller', 'own') else cli}))",
                   f" same => n,Gosub(vp-trace,s,1({i},dialout,{d}))",
-                  f" same => n,Dial(PJSIP/${{VP_D_{d}}}@${{TRUNK}},{n['ring_time']},rb(vp-out-pre^s^1({cli})){u})",
+                  f" same => n,Dial(PJSIP/${{VP_D_{d}}}@${{VP_OUT_EP}},{n['ring_time']},rb(vp-out-pre^s^1({cli}^${{VP_OUT_EP}})){u})",
                   ' same => n,GotoIf($["${DIALSTATUS}" = "ANSWER"]?done)',
                   f" same => n(fail),Gosub(vp-trace,s,1({i},dialfail,${{DIALSTATUS}}))",
                   f" same => n,{go(n['next'])}",
@@ -513,15 +737,45 @@ def write_status(last_apply):
     contacts = rx("pjsip show contacts")
     m = re.search(r"([0-9]+) active call", ch)
     online = sorted(set(re.findall(r"Contact:\s+(2[0-9][0-9])/\S+\s+\S+\s+Avail", contacts)))
+    reg_states = dict(m.groups() for m in (RE_REG_LINE.search(l) for l in reg.splitlines()) if m)
     st = {
         "ts": time.time(),
         "asterisk_up": bool(ch),
-        "trunk_registered": any("trunk-reg/" in l and re.search(r"\bRegistered\b", l) for l in reg.splitlines()),
+        # Übersicht: angemeldet = alle Konten angemeldet
+        "trunk_registered": bool(reg_states) and all(v == "Registered" for v in reg_states.values()),
+        "trunk_count": len(reg_states),
+        "trunk_ok": sum(1 for v in reg_states.values() if v == "Registered"),
         "active_calls": int(m.group(1)) if m else None,
         "phones_online": online,
         "last_apply": last_apply,
     }
     write_atomic(STATUS, json.dumps(st), 0o640)
+    return write_trunk_status(reg_states if ch else {})
+
+
+RE_REG_LINE = re.compile(r"\b(sip[0-9]{1,2})-reg/\S+\s+\S+\s+(Registered|Unregistered|Rejected|Stopped|Failed)\b")
+
+
+def trunk_public(t, reg_states):
+    """Was die UI sehen darf: alles außer den Passwörtern."""
+    accounts = []
+    for a in t["accounts"]:
+        pub = {k: v for k, v in a.items() if k != "password"}
+        pub.update(password_set=bool(a["password"]), reg_state=reg_states.get(ep_name(a), ""),
+                   auto_nets=TRUNK_STATE["auto_nets"].get(a["id"], []))
+        accounts.append(pub)
+    return {"accounts": accounts, "main": t["main"], "external_address": t["external_address"]}
+
+
+def write_trunk_status(reg_states):
+    try:
+        t, err = load_trunks(), ""
+    except (Invalid, ValueError, OSError) as e:
+        t, err = empty_trunks(), str(e)[:300]
+    st = trunk_public(t, reg_states)
+    st.update(ts=time.time(), source=TRUNK_STATE["source"], load_error=err, applied=TRUNK_STATE["applied"])
+    write_atomic(TRUNK_STATUS, json.dumps(st), 0o640)
+    return t if not err else None
 
 
 def fingerprint():
@@ -553,15 +807,22 @@ def main():
         for e in res["errors"]:
             print(f"WARNUNG: {e}", file=sys.stderr)
         write_atomic(STATUS, json.dumps({"ts": time.time(), "asterisk_up": False, "last_apply": res}), 0o640)
+        write_trunk_status({})
     elif cmd == "watch":
+        load_auto_nets()
         last_fp, last_apply, next_status = None, None, 0.0
         while True:
             fp = fingerprint()
             if fp != last_fp:
                 last_fp = fp
                 last_apply = apply(reload=True)
+            if os.path.lexists(TRUNK_INBOX):
+                process_trunk_request()
+                next_status = 0.0
             if time.time() >= next_status:
-                write_status(last_apply)
+                t = write_status(last_apply)
+                if t is not None:
+                    refresh_auto_nets(t)
                 clean_recordings()
                 next_status = time.time() + 10
             time.sleep(2)

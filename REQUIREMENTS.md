@@ -52,7 +52,7 @@ Konflikt mit T7 (keine zusätzlichen Cloud-Dienste): Die OpenAI-kompatible Schni
 | N2b | Automatische Auftragsanrufe von bekannten Nummern ohne Begrüßung bis zum Auflegen aufnehmen | umgesetzt (Aufnahme ohne Ansage, Stille 0; bekannte Nummern über Team → Rufnummern-Listen und die Regel „Anrufer steht auf Rufnummern-Liste“) |
 | N8 | Knoten „SMS senden“ und „E-Mail senden“ über konfigurierbare Endpunkte | teilweise: Aufnahme „Nachricht“ wird nach dem Anruf transkribiert und per E-Mail (SMTP, MP3 im Anhang) oder SMS (Webhook) an feste Empfänger geschickt. Eigene Knoten fehlen noch (brauchen N5) |
 | N3 | Zwei eingehende Anrufe verbinden (Warteschleife parken, aus anderem Ablauf abholen) | offen |
-| N4 | Mehrere SIP-Anbieter/Trunks | offen |
+| N4 | Mehrere SIP-Anbieter/Trunks | umgesetzt: bis zu 10 Konten (Trunk oder Einzelkonto) in der Web-UI unter System → SIP-Anbieter, mit Anmeldestatus |
 | N5 | Ablauf läuft nach dem Auflegen weiter (z. B. Agenten aktiv anrufen und Aufnahme/Zusammenfassung vorspielen) | offen |
 | N6 | Live-Ansicht: laufende Anrufe als farbige Marker im Graph, „Anruf übernehmen“ mit Ansage für beide Seiten | offen |
 | N7 | KI ruft Fahrer an und beantwortet Fragen zum Auftrag | offen (siehe Fragen im Gesprächsverlauf) |

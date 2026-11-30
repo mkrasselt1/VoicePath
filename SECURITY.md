@@ -32,8 +32,8 @@ Nach jedem Feature wird gezielt nach Lücken und Angriffswegen gesucht. Die Fund
 | 11 | Path Traversal (Voicemail, Ansagen, Knoten) | hoch | Nur Regex-geprüfte IDs. Keine Pfade aus Benutzereingaben. Symlinks bei Voicemail abgelehnt |
 | 12 | Clickjacking, Sniffing, Referrer-Leak | niedrig | `frame-ancestors 'none'`, `X-Frame-Options`, `nosniff`, `no-referrer`, HSTS |
 | 13 | Große/Chunked-Anfragen (DoS) | mittel | POST nur mit Content-Length ≤ 6 MB. `limit-concurrency`. **Gefunden:** Übersicht las bei jedem Auto-Refresh bis 30 MB Protokoll, jetzt nur die aktuelle Datei |
-| 14 | Rechteausweitung im Container | hoch | Drei getrennte Dienste/Benutzer. systemd-Härtung (`ProtectSystem=strict`, keine Capabilities außer Port 443 für die UI, `NoNewPrivileges`, Syscall-Filter). UI hat keinen Zugriff auf `/etc/asterisk` und die SIP-Zugangsdaten. Apply hat kein Netzwerk (`AF_UNIX` only) |
-| 15 | Secrets im Klartext | mittel | SIP-Daten nur in `/etc/voicepath/voicepath.env` (root, 600). Telefon-Passwörter nur als MD5-Digest (SIP-bedingt). UI-Passwörter argon2id. Helper überträgt Secrets per Datei (077, danach `shred`), nicht über die Kommandozeile |
+| 14 | Rechteausweitung im Container | hoch | Drei getrennte Dienste/Benutzer. systemd-Härtung (`ProtectSystem=strict`, keine Capabilities außer Port 443 für die UI, `NoNewPrivileges`, Syscall-Filter). UI hat keinen Zugriff auf `/etc/asterisk` und die SIP-Zugangsdaten (seit Feature 11: darf sie ändern, aber nicht lesen). Apply hat kein Netzwerk (`AF_UNIX` only) |
+| 15 | Secrets im Klartext | mittel | SIP-Daten nur in `/etc/voicepath/voicepath.env` (root, 600), seit Feature 11 in `/var/lib/voicepath/trunk` (asterisk, 600). Telefon-Passwörter nur als MD5-Digest (SIP-bedingt). UI-Passwörter argon2id. Helper überträgt Secrets per Datei (077, danach `shred`), nicht über die Kommandozeile |
 | 16 | Erreichbarkeit/Angriffsfläche des Containers | hoch | Unprivilegierter LXC. Proxmox-Firewall außerhalb des Containers (policy DROP). SSH aus. Automatische Sicherheitsupdates |
 | 17 | Rollenmissbrauch | mittel | `dispo` darf nur Übersicht, Anrufe, Voicemail und Agenten an/ab. Alles andere nur `admin`. Letzter Admin kann nicht gesperrt werden. Alle Änderungen im Audit-Log |
 
@@ -155,6 +155,27 @@ Gegen Asterisk 22.5 geprüft: Liste lädt, Weiche nimmt für gelistete, anonyme 
 
 **Restrisiken:** E-Mail ist zwischen den Mailservern oft nicht Ende-zu-Ende verschlüsselt, Transkript und Aufnahme liegen danach im Postfach außerhalb der Löschfrist. Das gehört in die Datenschutzerklärung des Betreibers. Versand gegen echten SMTP-Server und SMS-Anbieter ist nur mit Test-Doubles geprüft.
 
+
+## Feature 11 – SIP-Konten in der Web-UI (Trunk und Einzelkonto, mehrere Konten)
+
+Bisher standen die Anbieter-Zugangsdaten nur in `/etc/voicepath/voicepath.env`, die UI kam nicht heran. Jetzt kann ein Admin sie in der UI pflegen. Der Weg: UI legt einen Auftrag in `control/trunk/` ab → Apply-Dienst prüft, speichert in `/var/lib/voicepath/trunk/trunk.json` (asterisk, 700/600), erzeugt `trunk.conf` und löscht den Auftrag. Zurück an die UI geht nur `control/status/trunk.json` ohne Passwörter.
+
+| # | Angriffsweg | Risiko | Maßnahme |
+|---|---|---|---|
+| 1 | SIP-Passwort fließt zurück in den Browser | hoch | Die UI kennt gespeicherte Passwörter nicht (`InaccessiblePaths` auf `/var/lib/voicepath/trunk`). Status-Datei nur mit `password_set`. Formular zeigt nur „gespeichert“, leeres Feld = unverändert. Kein Passwort im Audit-Log. Tests prüfen Seite, Status-Datei und Audit-Log |
+| 2 | Passwort im Auftrag lesbar für andere Dienste | mittel | Auftragsverzeichnis `0730 asterisk:vpui`: nur die UI schreibt hinein, nur der Apply-Dienst (Besitzer) liest. KI-Dienst und Asterisk-Gruppe `voicepath` kommen nicht hinein, zusätzlich `InaccessiblePaths` im KI-Dienst. Der Apply-Dienst löscht den Auftrag sofort nach dem Lesen, auch wenn er ungültig ist |
+| 3 | Injection in `pjsip.conf` (Zeilenumbruch, `;`, neue Sektion) | hoch | Alle Felder per `fullmatch` in UI **und** Apply-Dienst (gemeinsames Schema): Hostnamen nur LDH, Benutzer `[A-Za-z0-9._+-]`, Anmeldename zusätzlich `@`, Passwort druckbares ASCII ohne Leerzeichen, `;` und `\`, Netze nur IPv4 ab /8, Name wie bisher. Sektionsnamen entstehen nur aus der Konto-Nummer (`sip1`…`sip99`). Tests mit Injection-Werten |
+| 4 | Symlink oder fremde Datei als Auftrag | mittel | Lesen mit `O_NOFOLLOW`, nur normale Dateien, höchstens 20 KB. Test vorhanden |
+| 5 | Session-Diebstahl → Zugangsdaten auf einen fremden SIP-Server umbiegen (Gespräche umleiten, mithören) | hoch | Nur `admin` mit 2FA. Speichern verlangt zusätzlich das eigene Passwort, Fehlversuche zählen wie Anmeldeversuche (Sperre nach 5). CSRF-Token und Origin-Prüfung wie überall. Jede Änderung im Protokoll (ohne Passwort) |
+| 6 | Leere Anbieter-Netze öffnen SIP fürs Internet | hoch | Leer heißt nicht „alle“: Der Apply-Dienst erlaubt nur die Adressen (/32), die Asterisk für den SIP-Server des Kontos auflöst (`pjsip show identify`), prüft alle 10 s nach und merkt sie sich für den Neustart. Bis dahin gilt nur das LAN. Feste Netze lassen sich je Konto eintragen und haben Vorrang |
+| 7 | Gefälschte DNS-Antwort für den SIP-Server | mittel | **Rest:** Wer die DNS-Auflösung des Containers fälscht, kann eine eigene Adresse in die ACL bringen und eingehende Anrufe einspielen (nur `from-trunk`, also nur der Anrufablauf mit seinen Limits). Gegenmittel: Anbieter-Netze fest eintragen, vertrauenswürdigen Resolver benutzen |
+| 8 | Falsches Konto bei zwei Konten am selben SIP-Server | niedrig | Eingehende Anrufe werden zuerst über den `line`-Parameter der Registrierung zugeordnet, erst dann über die IP. Schickt der Anbieter `line` nicht zurück, gewinnt das erste Konto; die Eingangsnummer kann dann falsch sein, Rechte ändern sich dadurch nicht |
+| 9 | Absendernummer als Hebel, um über ein beliebiges Konto zu telefonieren | mittel | Das Konto wird nur aus geprüften eigenen Nummern abgeleitet (`VP_EP_<Ziffern>` aus der geprüften Konfiguration), Kontonamen im Dialplan per `FILTER(a-z0-9)`. Ziele, Sperrliste und Kanalbudget gelten unverändert für alle Konten |
+| 10 | Aufträge überschreiben sich gegenseitig, halbe Konfiguration | niedrig | Ein neuer Auftrag wird abgelehnt, solange der vorige noch liegt. Der Apply-Dienst prüft die **ganze** neue Kontenliste (doppelte Nummern, doppelte Anmeldung, Hauptkonto) und schreibt erst dann. Bei Fehlern bleibt alles wie es war und die UI zeigt den Grund |
+| 11 | Unterbrechung laufender Gespräche durch Änderungen | niedrig | Konten werden per `module reload` übernommen. Nur die externe Adresse (Transport) braucht einen Neustart, und der läuft als `core restart when convenient` |
+| 12 | Alte Klartext-Daten in `voicepath.env` | niedrig | Sie sind nur noch Startwerte und werden ignoriert, sobald in der UI gespeichert wurde. Wer will, löscht die `SIP_*`-Zeilen danach (setup.sh braucht sie nicht mehr) |
+
+**Restrisiken:** Eine vollständig kompromittierte UI (Code-Ausführung als `vpui`) kann jetzt Aufträge ohne Passwortabfrage ablegen und so die Zugangsdaten auf einen fremden Server umstellen. Die gespeicherten Passwörter kann sie weiterhin nicht lesen. Die Zuordnung per `line`, die Ausgabe von `pjsip show identify` und `core restart when convenient` unter systemd sind nur mit Unit-Tests geprüft, der Nachtest gegen Asterisk 22.5 steht noch aus.
 
 ## Restrisiken aus Feature 1–2
 - Die Datacenter-Firewall muss in Proxmox aktiv sein, sonst greifen die CT-Regeln nicht. Das Script warnt nur und schaltet sie nicht selbst ein, um den Host-Zugang nicht zu gefährden.

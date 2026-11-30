@@ -62,6 +62,10 @@ log "Verzeichnisse und Rechte"
 install -d -m 755 -o root -g root $VAR
 install -d -m 2770 -o asterisk -g voicepath $VAR/control $VAR/control/desired $VAR/control/prompts $VAR/control/status
 install -d -m 750 -o asterisk -g asterisk $VAR/sounds
+# SIP-Anbieter: UI legt Aufträge ab (nur UI schreibt, nur Apply = Besitzer liest/löscht, sonst niemand),
+# die übernommenen Zugangsdaten liegen nur beim Apply-Dienst
+install -d -m 730 -o asterisk -g vpui $VAR/control/trunk
+install -d -m 700 -o asterisk -g asterisk $VAR/trunk
 install -d -m 700 -o vpui -g vpui $VAR/ui $VAR/ui/tls
 # KI: req = Asterisk schreibt Anfragen, res = KI-Dienst schreibt Ergebnisse, calls/vm/status liest die UI
 install -d -m 755 -o root -g root $VAR/ai

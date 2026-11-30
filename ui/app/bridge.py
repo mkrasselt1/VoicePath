@@ -102,6 +102,52 @@ def read_status():
         return {"stale": True}
 
 
+# ---------------------------------------------------------------- SIP-Anbieter
+# Die UI kennt das gespeicherte Passwort nicht: Sie legt nur einen Auftrag ab, den der Apply-Dienst
+# prüft, übernimmt und sofort löscht. Zurück kommt nur control/status/trunk.json (ohne Passwort).
+TRUNK_INBOX = os.path.join(CONTROL, "trunk", "request.json")
+TRUNK_STATUS = os.path.join(CONTROL, "status", "trunk.json")
+
+
+def trunk_status():
+    st = _read_json(TRUNK_STATUS, 100_000) or {}
+    st["stale"] = time.time() - float(st.get("ts", 0) or 0) > 60
+    st["pending"] = os.path.lexists(TRUNK_INBOX)
+    return st
+
+
+def trunk_request(action, account=None, aid=None, external_address=None):
+    """Legt einen Auftrag für den Apply-Dienst ab. Gibt die Auftrags-ID zurück."""
+    S.need(action in ("save", "delete", "main", "external", "register"), "Auftrag ungültig")
+    rid = secrets.token_hex(8)
+    req = {"id": rid, "action": action}
+    if action == "save":
+        req["account"] = S.validate_account(account, password_required=False)
+    elif action in ("delete", "main"):
+        req["account_id"] = S.as_int(aid, 1, 99, "Konto-Nummer")
+    elif action == "register" and aid is not None:
+        req["account_id"] = S.as_int(aid, 1, 99, "Konto-Nummer")
+    elif action == "external":
+        req["external_address"] = S.as_str(external_address, S.RE_HOST, "Externe Adresse", optional=True)
+    data = json.dumps(req).encode("utf-8")
+    # Verzeichnis 0730 asterisk:vpui: nur die UI schreibt hinein, nur der Apply-Dienst (Besitzer) liest.
+    # Die Datei braucht deshalb Lesen für "andere" (= asterisk); andere Benutzer kommen nicht ins Verzeichnis.
+    tmp = f"{TRUNK_INBOX}.{secrets.token_hex(6)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.fchmod(fd, 0o604)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    os.replace(tmp, TRUNK_INBOX)
+    return rid
+
+
 # ---------------------------------------------------------------- Ansagen
 def prompt_path(slug):
     S.as_str(slug, S.RE_SLUG, "Ansage")

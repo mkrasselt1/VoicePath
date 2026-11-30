@@ -49,6 +49,8 @@ MESSAGES = {
     "uploaded": "Ansage gespeichert. Sie ist in wenigen Sekunden aktiv.",
     "published": "Ablauf veröffentlicht. Er ist in wenigen Sekunden aktiv.",
     "discarded": "Entwurf verworfen.", "pw": "Passwort geändert.",
+    "trunk": "Übergeben. Der Apply-Dienst übernimmt die Zugangsdaten in wenigen Sekunden.",
+    "register": "Neue Anmeldung beim Anbieter angestoßen.",
 }
 ERRORS = {
     "wav": "Die Datei konnte nicht übernommen werden (nur Audio bis 4 Minuten).",
@@ -1017,6 +1019,170 @@ def prompts_audio(request: Request, slug: str):
     if not S.RE_SLUG.fullmatch(slug) or not bridge.prompt_exists(slug):
         return PlainTextResponse("Nicht gefunden", status_code=404)
     return FileResponse(bridge.prompt_path(slug), media_type="audio/wav")
+
+
+# ---------------------------------------------------------------- SIP-Anbieter (mehrere Konten)
+ACCOUNT_FIELDS = ("name", "mode", "registrar", "proxy", "user", "auth_user", "own_number", "provider_nets")
+REG_STATES = {"Registered": ("angemeldet", "good"), "Unregistered": ("nicht angemeldet", "bad"),
+              "Rejected": ("abgelehnt (Zugangsdaten prüfen)", "bad"), "Stopped": ("gestoppt", "bad"),
+              "Failed": ("fehlgeschlagen", "bad")}
+
+
+def reg_label(st, acc):
+    if st.get("stale"):
+        return ("Apply-Dienst antwortet nicht", "bad")
+    return REG_STATES.get(acc.get("reg_state", ""), ("unbekannt (Asterisk läuft nicht?)", "bad"))
+
+
+def account_values(acc):
+    v = {k: acc.get(k, "") for k in ACCOUNT_FIELDS}
+    v["provider_nets"] = ", ".join(acc.get("provider_nets") or [])
+    v["mode"] = v["mode"] or "trunk"
+    return v
+
+
+def trunk_ctx(st, edit=None, values=None):
+    accounts = st.get("accounts") or []
+    for a in accounts:
+        a["reg"] = reg_label(st, a)
+    editing = None
+    if edit == "new":
+        editing = {"id": "", "password_set": False}
+        values = values or {"mode": "account", "name": "", "provider_nets": ""}
+    elif edit is not None:
+        editing = next((a for a in accounts if str(a["id"]) == str(edit)), None)
+        if editing and values is None:
+            values = account_values(editing)
+    return {"st": st, "accounts": accounts, "editing": editing, "values": values or {}, "modes": S.TRUNK_MODES,
+            "max_accounts": S.TRUNK_MAX_ACCOUNTS}
+
+
+def next_account_id(st):
+    used = {a["id"] for a in st.get("accounts") or []}
+    return next((i for i in range(1, 100) if i not in used), None)
+
+
+def reauth(c, request, s, form):
+    """Zugangsdaten ändern ist heikel: aktuelles Passwort erneut verlangen (zählt wie Anmeldeversuche)."""
+    confirm = form.get("confirm", "")
+    if not isinstance(confirm, str):
+        raise Forbidden()
+    ip = client_ip(request)
+    if sec.login_blocked(c, s["username"], ip):
+        audit(c, request, s["username"], "sip_anbieter_gesperrt")
+        return "Zu viele Fehlversuche. Bitte 15 Minuten warten."
+    u = c.execute("SELECT pw_hash FROM users WHERE id=?", (s["user_id"],)).fetchone()
+    if not sec.verify_password(u["pw_hash"] if u else None, confirm[:256]):
+        sec.record_attempt(c, s["username"], ip, False)
+        audit(c, request, s["username"], "sip_anbieter_passwort_falsch")
+        return "Ihr Passwort zur Bestätigung ist falsch."
+    return None
+
+
+def trunk_send(st, *args, **kw):
+    """Auftrag ablegen. Ein noch nicht übernommener Auftrag wird nicht überschrieben."""
+    S.need(not st.get("pending"), "Die vorige Änderung wird noch übernommen. Bitte einen Moment warten.")
+    try:
+        return bridge.trunk_request(*args, **kw)
+    except OSError:
+        raise S.Invalid("Der Auftrag konnte nicht abgelegt werden (Rechte von control/trunk prüfen).")
+
+
+@app.get("/trunk")
+def trunk_page(request: Request, edit: str = ""):
+    with closing(db.connect()) as c:
+        s = current(request, c, role="admin")
+        return render(request, "trunk.html", s, **trunk_ctx(bridge.trunk_status(), edit or None))
+
+
+@app.post("/trunk/save")
+async def trunk_save(request: Request):
+    with closing(db.connect()) as c:
+        s, form = await post_form(request, c, role="admin")
+        values = {k: fs(form, k, 260) for k in ACCOUNT_FIELDS}
+        pw = form.get("password", "")
+        if not isinstance(pw, str):
+            raise Forbidden()
+        st = bridge.trunk_status()
+        raw_id = fs(form, "id", 3)
+        edit = raw_id or "new"
+
+        def fail(msg, code=400):
+            return render(request, "trunk.html", s, status_code=code, error=msg, **trunk_ctx(st, edit, values))
+
+        if raw_id:
+            existing = next((a for a in st.get("accounts") or [] if str(a["id"]) == raw_id), None)
+            if not existing:
+                return fail("Konto existiert nicht (mehr).", 404)
+            aid = existing["id"]
+            if not pw and not existing.get("password_set"):
+                return fail("Bitte das SIP-Passwort eingeben.")
+        else:
+            aid = next_account_id(st)
+            if aid is None or len(st.get("accounts") or []) >= S.TRUNK_MAX_ACCOUNTS:
+                return fail(f"Höchstens {S.TRUNK_MAX_ACCOUNTS} SIP-Konten.")
+            if not pw:
+                return fail("Bitte das SIP-Passwort eingeben.")
+        err = reauth(c, request, s, form)
+        if err:
+            return fail(err, 403)
+        try:
+            acc = S.validate_account(dict(values, id=aid, password=pw[:200]), password_required=False)
+            others = [a for a in st.get("accounts") or [] if a["id"] != aid]
+            S.need(all(a["own_number"] != acc["own_number"] for a in others),
+                   f"Rufnummer {acc['own_number']} gehört schon zu einem anderen Konto")
+            trunk_send(st, "save", account=acc)
+        except S.Invalid as e:
+            return fail(str(e))
+        detail = {k: v for k, v in acc.items() if k != "password"}
+        detail["passwort_neu"] = bool(pw)
+        audit(c, request, s["username"], "sip_konto_gespeichert", json.dumps(detail, ensure_ascii=False))
+        raise Redirect("/trunk?ok=trunk")
+
+
+async def _trunk_simple(request, action, audit_action):
+    with closing(db.connect()) as c:
+        s, form = await post_form(request, c, role="admin")
+        st = bridge.trunk_status()
+        raw = fs(form, "id", 3)
+        try:
+            if action == "external":
+                ext = fs(form, "external_address", 253)
+                trunk_send(st, "external", external_address=ext)
+                detail = ext
+            else:
+                aid = int(raw) if raw.isdigit() else None
+                S.need(aid is not None or action == "register", "Konto ungültig")
+                S.need(aid is None or any(a["id"] == aid for a in st.get("accounts") or []), "Konto existiert nicht")
+                if action == "delete":
+                    S.need(aid != st.get("main") or len(st.get("accounts") or []) == 1,
+                           "Erst ein anderes Konto zum Hauptkonto machen, dann löschen.")
+                trunk_send(st, action, aid=aid)
+                detail = raw
+        except S.Invalid as e:
+            return render(request, "trunk.html", s, status_code=400, error=str(e), **trunk_ctx(st))
+        audit(c, request, s["username"], audit_action, detail)
+        raise Redirect("/trunk?ok=" + ("register" if action == "register" else "trunk"))
+
+
+@app.post("/trunk/delete")
+async def trunk_delete(request: Request):
+    return await _trunk_simple(request, "delete", "sip_konto_geloescht")
+
+
+@app.post("/trunk/main")
+async def trunk_main(request: Request):
+    return await _trunk_simple(request, "main", "sip_hauptkonto")
+
+
+@app.post("/trunk/external")
+async def trunk_external(request: Request):
+    return await _trunk_simple(request, "external", "sip_externe_adresse")
+
+
+@app.post("/trunk/register")
+async def trunk_register(request: Request):
+    return await _trunk_simple(request, "register", "sip_neu_anmelden")
 
 
 # ---------------------------------------------------------------- Einstellungen
