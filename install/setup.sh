@@ -73,6 +73,10 @@ install -d -m 2770 -o asterisk -g vpaiio $VAR/ai/recjob
 # Ansagen per KI-Sprachausgabe: UI legt Text ab (ttsreq), KI-Dienst liefert WAV (ttsres)
 install -d -m 2770 -o vpui -g voicepath $VAR/ai/ttsreq
 install -d -m 2750 -o vpai -g voicepath $VAR/ai/ttsres
+# /var/spool/asterisk ist im Ubuntu-Paket 750 asterisk:asterisk: UI und KI-Dienst (Gruppe voicepath)
+# kämen sonst nicht an Voicemail und Aufnahmen heran
+chgrp voicepath /var/spool/asterisk
+chmod 750 /var/spool/asterisk
 # Aufnahmen des Knotens "Aufnahme": Asterisk schreibt, UI liest/löscht, Apply löscht nach Frist
 install -d -m 2770 -o asterisk -g voicepath /var/spool/asterisk/voicepath-rec
 install -d -m 2770 -o asterisk -g voicepath /var/spool/asterisk/voicemail
