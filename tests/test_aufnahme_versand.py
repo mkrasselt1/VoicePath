@@ -48,7 +48,7 @@ def config(node):
     return {"version": 1, "recipients": RECIPS, "flow": {"entry": node["id"], "nodes": [node]}}
 
 
-def wav(seconds=1.0):
+def wav(seconds=2.0):
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         w.setnchannels(1)
@@ -188,6 +188,8 @@ class Worker(unittest.TestCase):
         to, subject, body, att = nt.mails[0]
         self.assertEqual(to, "dispo@example.org")
         self.assertIn("+4915112345678", subject)
+        self.assertEqual(subject.count("Nachricht"), 1)
+        self.assertIn("(Auftrag)", subject)
         self.assertIn("Transkript:", body)
         self.assertIn(att[2], ("mpeg", "wav"))
         req = nt.sms_req[0]
@@ -195,6 +197,24 @@ class Worker(unittest.TestCase):
         sent = json.loads(req.content)
         self.assertEqual((sent["to"], sent["from"]), ("+491701234567", "Hotline"))
         self.assertLessEqual(len(sent["text"]), 480)
+
+    def test_betreff_ohne_doppeltes_wort(self):
+        _, subject, _ = AI._rec_texts({"start": 1764400000, "caller": "+49151", "lid": self.lid, "summary": "x"},
+                                      "Nachricht", "")
+        self.assertTrue(subject.startswith("Nachricht von +49151, "))
+        self.assertEqual(subject.count("Nachricht"), 1)
+
+    def test_leere_aufnahme_nicht_senden(self):
+        self.make()
+        with open(self.wavp, "wb") as f:
+            f.write(wav(0.5))
+        old = time.time() - 60
+        os.utime(self.wavp, (old, old))
+        nt = FakeNotifier()
+        res = self.run_once(FakeAI(), nt)
+        self.assertEqual((nt.mails, nt.sms_req), ([], []))
+        self.assertTrue(all(x["final"] and not x["ok"] for x in res["sent"]))
+        self.assertFalse(os.path.exists(self.job))
 
     def test_laeuft_noch(self):
         self.make(age=1)

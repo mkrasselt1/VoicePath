@@ -782,10 +782,12 @@ def _rec_texts(res, label, ui_url):
     transcript = res.get("transcript") or ""
     if not summary and not transcript:
         summary = "(keine Transkription: " + (res.get("error") or "keine Sprache erkannt") + ")"
-    sms = f"{label}: Anruf von {caller}, {when}\n" + (summary or transcript[:300])
+    # Knotenname nur anhängen, wenn er etwas sagt (sonst „Nachricht: Nachricht von …“)
+    extra = "" if label.strip().lower() in ("nachricht", "aufnahme") else f" ({label})"
+    sms = f"Nachricht von {caller}, {when}{extra}\n" + (summary or transcript[:300])
     if fields:
         sms += "\n" + "\n".join(fields)
-    subject = f"{label}: Nachricht von {caller} ({when})"
+    subject = f"Nachricht von {caller}, {when}{extra}"
     body = [f"Anruf von {caller} am {when}", f"Knoten: {label}", ""]
     if summary:
         body += ["Zusammenfassung:", summary, ""]
@@ -800,8 +802,8 @@ def _rec_texts(res, label, ui_url):
 
 async def rec_transcribe(ai, wav_p, res, cfg):
     wav = read_nofollow(wav_p, 12_000_000)
-    if len(wav) <= 44 + 8000:  # unter 0,25 s: nichts zu transkribieren
-        res["transcript"] = ""
+    if len(wav) < 44 + 16000:  # unter 1 s: leere Aufnahme (z. B. sofort aufgelegt), nichts verschicken
+        res["transcript"], res["empty"] = "", True
         return
     res["transcript"] = await ai.stt(wav, maxlen=20_000, timeout=180)
     if not res["transcript"] or "CHAT" not in ai.ep:
@@ -876,6 +878,10 @@ async def rec_process(ai, notifier, job_p, lid, node):
     attachment = None
     for rid in rids:
         x = sent.setdefault(rid, {"rid": rid, "tries": 0, "ok": False, "final": False, "error": ""})
+        if res.get("empty") and not x["ok"]:
+            r = recips.get(rid, {})
+            x.update(final=True, error="leere Aufnahme, nicht gesendet", name=r.get("name", f"#{rid}"), kind=r.get("kind", "?"))
+            continue
         if x["ok"] or x["final"] or x.get("next_try", 0) > now:
             continue
         r = recips.get(rid)
